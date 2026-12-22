@@ -1,0 +1,8 @@
+# Ensure GitHub Linguist accurately highlights Kotlin as the primary language
+*.kt linguist-detectable=true
+*.kts linguist-detectable=true
+docs/** linguist-documentation
+app/src/main/res/** linguist-vendored
+gradle/** linguist-vendored
+gradlew linguist-vendored
+gradlew.bat linguist-vendored

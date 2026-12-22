@@ -1,0 +1,135 @@
+name: Build & Publish Signed Android Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-android:
+    name: Verify, Build, Sign & Publish ClearPop APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Run full unit tests & Android Lint gate
+        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
+
+      - name: Build minified Release APK
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Audit merged Release APK for ZERO network permissions & sign (v2/v3)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+
+          echo "=== Auditing Release APK Binary Permissions ==="
+          PERMS=$("${BUILD_TOOLS}/aapt2" dump permissions "${UNSIGNED_APK}")
+          echo "${PERMS}"
+          if echo "${PERMS}" | grep -q "android.permission.INTERNET"; then
+            echo "PRIVACY FAILURE: Release APK declares INTERNET permission!"
+            exit 1
+          fi
+
+          TAG_NAME="${GITHUB_REF_NAME#refs/tags/}"
+          if [[ ! "$TAG_NAME" =~ ^v ]]; then
+            TAG_NAME="v1.0.0"
+          fi
+          ALIGNED_APK="/tmp/clearpop-aligned.apk"
+          SIGNED_APK="ClearPop-${TAG_NAME}-android.apk"
+
+          "${BUILD_TOOLS}/zipalign" -f -v -p 4 "${UNSIGNED_APK}" "${ALIGNED_APK}"
+
+          if [[ -n "${ANDROID_KEYSTORE_BASE64}" ]]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > /tmp/release.jks
+            KS_PASS="${ANDROID_KEYSTORE_PASS}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS}"
+            KEY_PASS="${ANDROID_KEY_PASS}"
+          else
+            KS_PASS="clearpop-ci-release"
+            KEY_ALIAS="clearpop"
+            KEY_PASS="clearpop-ci-release"
+            keytool -genkeypair -v \
+              -keystore /tmp/release.jks \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "${KEY_ALIAS}" \
+              -storepass "${KS_PASS}" \
+              -keypass "${KEY_PASS}" \
+              -dname "CN=ClearPop, OU=OpenSource, O=FuzzyLogic112, C=CN"
+          fi
+
+          "${BUILD_TOOLS}/apksigner" sign \
+            --ks /tmp/release.jks \
+            --ks-key-alias "${KEY_ALIAS}" \
+            --ks-pass "pass:${KS_PASS}" \
+            --key-pass "pass:${KEY_PASS}" \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "${SIGNED_APK}" \
+            "${ALIGNED_APK}"
+
+          "${BUILD_TOOLS}/apksigner" verify --verbose "${SIGNED_APK}"
+          rm -f /tmp/release.jks "${ALIGNED_APK}"
+          ls -lh "${SIGNED_APK}"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clearpop-android-apk
+          path: ClearPop-*-android.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          APK_FILE="ClearPop-${TAG}-android.apk"
+          cat << 'EOF' > /tmp/release_notes.md
+          ## 静屏 · ClearPop 安卓端弹窗拦截安装包
+
+          **0 网络权限 · 免 Root · 不占 VPN 槽位** 的原生 Kotlin + Jetpack Compose 安卓弹窗与开屏广告拦截工具。
+
+          ### 核心亮点
+          - **物理断网零隐私风险**：最终 APK 二进制经 `aapt2 dump permissions` 严格核验，**完全不含 `INTERNET` 权限**，纯本地运行。
+          - **开箱即用 4 类精准策略**：开屏广告秒跳、应用内弹窗广告关闭、更新/好评打扰（上下文校验）、青少年模式提示（上下文校验）。
+          - **五道防误点护栏**：输入法编辑自动暂停、默认保护桌面/设置/银行安全白名单、顶部返回键避让、同规则冷却防抖、单页点击上限。
+          - **悬浮「指哪拦哪」采集球**：可选开启，遇到未覆盖弹窗轻点按钮即可自动提取控件 ID / 关键词 / 相对坐标生成自定义规则。
+          - **4 套冰雾磨砂原生画风**：冰瓷冰雾 / 侘寂青瓷 / 曜石冰雾 / 沙漠钛金一键切换，支持下拉状态栏快捷磁贴与离线 JSON 规则备份。
+
+          ### 安装说明
+          1. 下载下方 `ClearPop-*-android.apk` 直接点击安装（已完成 v2/v3 签名，兼容 Android 8.0+）。
+          2. 打开 App → 点总览页 **「前往开启无障碍」** → 启用 **「静屏弹窗拦截服务」** 即可生效。
+          3. 如需避免国产系统清理后台，可在总览页一键跳转系统应用详情将电池优化设为「无限制」。
+          EOF
+          gh release create "${TAG}" "${APK_FILE}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "静屏 · ClearPop ${TAG}" \
+            --notes-file /tmp/release_notes.md

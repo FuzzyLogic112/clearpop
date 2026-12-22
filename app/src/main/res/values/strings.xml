@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">静屏 · ClearPop</string>
+    <string name="accessibility_service_label">静屏弹窗拦截服务</string>
+    <string name="accessibility_service_description">纯本地零联网无障碍服务：用于自动跳过开屏广告、关闭应用内活动/更新/青少年模式弹窗。所有识别均在本机完成，绝不上传任何屏幕信息。</string>
+    <string name="tile_label">静屏拦截</string>
+</resources>
