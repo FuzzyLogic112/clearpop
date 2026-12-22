@@ -40,7 +40,7 @@ object NodeSnapshotMapper {
         var nextId = 1
 
         fun makeNodeKey(node: AccessibilityNodeInfo, r: Rect): String {
-            return "${node.viewIdResourceName.orEmpty()}|${node.className.orEmpty()}|${r.left},${r.top},${r.right},${r.bottom}|${node.text?.take(12).orEmpty()}"
+            return "${node.viewIdResourceName.orEmpty()}|${node.className?.toString().orEmpty()}|${r.left},${r.top},${r.right},${r.bottom}|${node.text?.toString()?.take(12).orEmpty()}"
         }
 
         fun addNode(node: AccessibilityNodeInfo, parentId: Int?): Int {
