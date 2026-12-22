@@ -441,7 +441,7 @@ class PopupRuleEngineTest {
     @Test
     fun `matches parenthesized and reverse-order countdown splash labels`() {
         val engine = PopupRuleEngine()
-        val variants = listOf("3秒跳过", "跳过 | 5s", "跳过(4s)", "(2) 跳过", "5s Skip", "关闭广告")
+        val variants = listOf("3秒跳过", "跳过 | 5s", "跳过(4s)", "(2) 跳过", "5s Skip", "点击跳过")
         for ((idx, label) in variants.withIndex()) {
             val win = makeWindow(
                 pkg = "com.demo.v$idx",

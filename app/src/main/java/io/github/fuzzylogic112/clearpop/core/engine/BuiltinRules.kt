@@ -45,7 +45,6 @@ object BuiltinRules {
         Regex("^跳过$"),
         Regex("^跳过广告$"),
         Regex("^点击跳过$"),
-        Regex("^关闭广告$"),
         Regex("^跳过\\s*[|｜·]?\\s*\\d{1,2}\\s*[sS秒]?$"),
         Regex("^\\d{1,2}\\s*[sS秒]?\\s*[|｜·]?\\s*跳过(广告)?$"),
         Regex("^跳过\\s*\\(\\s*\\d{1,2}\\s*[sS秒]?\\s*\\)$"),
@@ -234,9 +233,11 @@ object BuiltinRules {
             val normalizedDesc = desc.lowercase()
             val normalizedText = text.lowercase()
 
-            if (normalizedDesc in HIGH_CONFIDENCE_POPUP_CLOSE_DESCS) {
+            if (normalizedDesc in HIGH_CONFIDENCE_POPUP_CLOSE_DESCS ||
+                normalizedText in HIGH_CONFIDENCE_POPUP_CLOSE_DESCS
+            ) {
                 val target = resolveClickableTarget(node, nodeIndex) ?: continue
-                return target to desc
+                return target to desc.ifEmpty { text }
             }
 
             if (hasAdContext && (normalizedDesc in GENERIC_CLOSE_LABELS || normalizedText in GENERIC_CLOSE_LABELS)) {
