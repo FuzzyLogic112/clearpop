@@ -144,6 +144,31 @@ object BuiltinRules {
         "intro",
         "guide",
         "login",
+        "user_name",
+        "nickname",
+        "author",
+        "comment",
+        "search",
+        "chat",
+        "message",
+        "input",
+        "edit",
+    )
+
+    private val SPLASH_EXCLUDED_ACTIVITY_KEYWORDS = listOf(
+        "SearchActivity",
+        "NoteDetailActivity",
+        "DetailFeedActivity",
+        "CommentListActivity",
+        "ShortContainerHostActivity",
+        "ChatActivity",
+        "MessageActivity",
+        "SettingActivity",
+        "SettingsActivity",
+        "OrderActivity",
+        "CheckoutActivity",
+        "LoginActivity",
+        "RegisterActivity",
     )
 
     /**
@@ -317,6 +342,13 @@ object BuiltinRules {
             val descTrim = node.contentDescription?.trim().orEmpty()
             if (textTrim in SPLASH_NODE_FORBIDDEN_LABELS || descTrim in SPLASH_NODE_FORBIDDEN_LABELS) continue
 
+            val resName = extractResourceEntry(node.viewIdResourceName)
+            if (resName != null &&
+                SPLASH_ID_FORBIDDEN_SUBSTRINGS.any { resName.contains(it, ignoreCase = true) }
+            ) {
+                continue
+            }
+
             val candidates = listOfNotNull(
                 textTrim.takeIf { it.isNotEmpty() },
                 descTrim.takeIf { it.isNotEmpty() },
@@ -339,9 +371,7 @@ object BuiltinRules {
                 }
             }
 
-            val resName = extractResourceEntry(node.viewIdResourceName)
             if (resName != null &&
-                SPLASH_ID_FORBIDDEN_SUBSTRINGS.none { resName.contains(it, ignoreCase = true) } &&
                 SPLASH_ID_HINTS.any { resName.contains(it, ignoreCase = true) }
             ) {
                 val label = textTrim.ifEmpty { "#$resName" }
@@ -432,14 +462,25 @@ object BuiltinRules {
     }
 
     internal fun isExcludedNonSplashScreen(window: WindowSnapshot): Boolean {
+        val act = window.activityClassName.orEmpty()
+        if (act.isNotEmpty() && SPLASH_EXCLUDED_ACTIVITY_KEYWORDS.any { act.contains(it, ignoreCase = true) }) {
+            return true
+        }
+
+        var hasHomeTab = false
+        var hasSecondaryMainTab = false
         for (node in window.nodes) {
             if (!node.visibleToUser) continue
             val t = node.text?.trim().orEmpty()
             if (t.isNotEmpty()) {
                 if (t in SPLASH_SCREEN_EXCLUDE_EXACT) return true
                 if (SPLASH_SCREEN_EXCLUDE_CONTAINS.any { t.contains(it, ignoreCase = true) }) return true
+                if (t == "首页") hasHomeTab = true
+                if (t == "我的" || t == "消息" || t == "购物车" || t == "发现") hasSecondaryMainTab = true
             }
         }
+        // Main bottom navigation bar is already visible -> splash ad is over, never click!
+        if (hasHomeTab && hasSecondaryMainTab) return true
         return false
     }
 

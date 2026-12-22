@@ -21,6 +21,9 @@ class PopupRuleEngine(
         cooldownTracker.onForegroundPackageChanged(packageName, nowMs)
     }
 
+    fun elapsedInCurrentSessionMs(packageName: String, nowMs: Long): Long =
+        cooldownTracker.elapsedInCurrentSessionMs(packageName, nowMs)
+
     fun evaluate(
         window: WindowSnapshot,
         settings: EngineSettings,
@@ -61,8 +64,13 @@ class PopupRuleEngine(
             if (gated != null) return gated
         }
 
-        // Priority 2: Curated app-specific precision rules (e.g., 天猫校园 com.tmall.campus.and)
-        val appMatch = AppSpecificRules.match(window, settings.enabledBuiltins, nodeIndex)
+        // Priority 2: Curated app-specific precision rules (e.g., 天猫校园, 小红书, 京东, 知乎, 微博, 美团, 网易云, 百度)
+        val appMatch = AppSpecificRules.match(
+            window = window,
+            enabledBuiltins = settings.enabledBuiltins,
+            nodeIndex = nodeIndex,
+            elapsedInSessionMs = elapsedInSessionMs,
+        )
         if (appMatch != null) {
             val candidate = MatchDecision(
                 ruleId = appMatch.ruleId,

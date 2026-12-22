@@ -15,6 +15,7 @@ import android.widget.Toast
 import io.github.fuzzylogic112.clearpop.ClearPopApp
 import io.github.fuzzylogic112.clearpop.MainActivity
 import io.github.fuzzylogic112.clearpop.core.engine.BuiltinRules
+import io.github.fuzzylogic112.clearpop.core.engine.FastQueryPlanner
 import io.github.fuzzylogic112.clearpop.core.engine.PopupRuleEngine
 import io.github.fuzzylogic112.clearpop.core.model.CustomRule
 import io.github.fuzzylogic112.clearpop.core.model.EngineSettings
@@ -25,13 +26,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class ClearPopAccessibilityService : AccessibilityService() {
+    private data class ScanRequest(
+        val isWindowStateChanged: Boolean,
+        val requestedAtMs: Long,
+    )
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scanChannel = Channel<ScanRequest>(capacity = Channel.CONFLATED)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val engine = PopupRuleEngine()
 
@@ -47,8 +55,12 @@ class ClearPopAccessibilityService : AccessibilityService() {
     @Volatile
     private var currentActivity: String? = null
 
+    @Volatile
     private var lastContentScanMs: Long = 0L
+
+    @Volatile
     private var quietUntilMs: Long = 0L
+
     private var pendingFollowUpScan: Runnable? = null
     private var floatingPicker: FloatingPickerController? = null
 
@@ -90,6 +102,18 @@ class ClearPopAccessibilityService : AccessibilityService() {
                 currentCustomRules = rules
             }
         }
+        // Single conflated background worker: never blocks Android's Main/Binder thread
+        // and naturally coalesces rapid bursts of TYPE_WINDOW_CONTENT_CHANGED events.
+        serviceScope.launch {
+            for (req in scanChannel) {
+                runCatching {
+                    evaluateCurrentWindow(
+                        isWindowStateChanged = req.isWindowStateChanged,
+                        nowMs = System.currentTimeMillis(),
+                    )
+                }
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -103,7 +127,8 @@ class ClearPopAccessibilityService : AccessibilityService() {
         }
 
         val nowMs = System.currentTimeMillis()
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        val isStateChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (isStateChanged) {
             if (eventPkg.isNotBlank() && eventPkg != currentPackage) {
                 currentPackage = eventPkg
                 currentActivity = null
@@ -121,19 +146,23 @@ class ClearPopAccessibilityService : AccessibilityService() {
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             if (nowMs - lastContentScanMs < CONTENT_SCAN_THROTTLE_MS) return
             lastContentScanMs = nowMs
+        } else {
+            return
         }
 
         if (nowMs < quietUntilMs) return
-        evaluateCurrentWindow(event = event, nowMs = nowMs)
+        scanChannel.trySend(ScanRequest(isWindowStateChanged = isStateChanged, requestedAtMs = nowMs))
     }
 
-    private fun evaluateCurrentWindow(event: AccessibilityEvent?, nowMs: Long) {
+    private fun evaluateCurrentWindow(isWindowStateChanged: Boolean, nowMs: Long) {
+        if (nowMs < quietUntilMs) return
         val settings = currentSettings
         if (!settings.masterEnabled || settings.isPausedAt(nowMs)) return
 
-        val root = resolveBestRoot(event) ?: return
+        val root = resolveBestRoot() ?: return
         val pkg = root.packageName?.toString()?.takeIf { it.isNotBlank() } ?: currentPackage
         if (pkg.isBlank() || BuiltinRules.isTransientOverlayPackage(pkg)) return
+        if (pkg in BuiltinRules.DEFAULT_SAFE_WHITELIST || pkg in settings.whitelistedPackages) return
 
         if (pkg != currentPackage) {
             currentPackage = pkg
@@ -141,13 +170,26 @@ class ClearPopAccessibilityService : AccessibilityService() {
             engine.onForegroundPackageChanged(pkg, nowMs)
         }
 
+        val elapsedMs = engine.elapsedInCurrentSessionMs(pkg, nowMs)
+        val plan = FastQueryPlanner.buildPlan(
+            packageName = pkg,
+            elapsedInSessionMs = elapsedMs,
+            enabledBuiltins = settings.enabledBuiltins,
+            customRules = currentCustomRules,
+            isWindowStateChanged = isWindowStateChanged,
+        )
+        if (plan.viewIds.isEmpty() && plan.textQueries.isEmpty() && !plan.shouldRunBfsFallback) {
+            return
+        }
+
         val metrics = resources.displayMetrics
-        val mapped = NodeSnapshotMapper.map(
+        val mapped = NodeSnapshotMapper.mapHybrid(
             root = root,
             packageName = pkg,
             activityClassName = currentActivity,
             screenWidth = metrics.widthPixels,
             screenHeight = metrics.heightPixels,
+            plan = plan,
             nowMs = nowMs,
         )
 
@@ -163,16 +205,18 @@ class ClearPopAccessibilityService : AccessibilityService() {
             is MatchAction.ClickNode -> {
                 if (action.preferGesture) {
                     usedGesture = true
-                    performTapGesture(action.fallbackX, action.fallbackY)
+                    mainHandler.post { performTapGesture(action.fallbackX, action.fallbackY) }
                     if (decision.isRetryEscalation) "坐标补点" else "精准手势"
                 } else {
                     val target = mapped.liveNodes[action.nodeId]
-                    val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                    val clicked = runCatching {
+                        target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                    }.getOrDefault(false)
                     if (clicked) {
                         "节点点击"
                     } else {
                         usedGesture = true
-                        performTapGesture(action.fallbackX, action.fallbackY)
+                        mainHandler.post { performTapGesture(action.fallbackX, action.fallbackY) }
                         "坐标补点"
                     }
                 }
@@ -186,7 +230,7 @@ class ClearPopAccessibilityService : AccessibilityService() {
                         action.delayMs,
                     )
                 } else {
-                    performTapGesture(action.x, action.y)
+                    mainHandler.post { performTapGesture(action.x, action.y) }
                 }
                 "坐标点击"
             }
@@ -205,7 +249,9 @@ class ClearPopAccessibilityService : AccessibilityService() {
         cancelFollowUpScan()
         if (!usedGesture && !decision.isRetryEscalation) {
             val followUp = Runnable {
-                evaluateCurrentWindow(event = null, nowMs = System.currentTimeMillis())
+                scanChannel.trySend(
+                    ScanRequest(isWindowStateChanged = true, requestedAtMs = System.currentTimeMillis()),
+                )
             }
             pendingFollowUpScan = followUp
             mainHandler.postDelayed(followUp, ACTION_CLICK_FOLLOW_UP_DELAY_MS)
@@ -237,9 +283,8 @@ class ClearPopAccessibilityService : AccessibilityService() {
      * where rootInActiveWindow can momentarily return null or lag behind an overlay Dialog window):
      * 1. Prefer the highest-layer active TYPE_APPLICATION window from getWindows()
      * 2. Fall back to rootInActiveWindow
-     * 3. Final fallback: climb event.source to its window root
      */
-    private fun resolveBestRoot(event: AccessibilityEvent?): AccessibilityNodeInfo? {
+    private fun resolveBestRoot(): AccessibilityNodeInfo? {
         val interactiveWindows = runCatching { windows }.getOrNull().orEmpty()
         val topAppWindowRoot = interactiveWindows
             .asSequence()
@@ -252,19 +297,7 @@ class ClearPopAccessibilityService : AccessibilityService() {
             }
 
         if (topAppWindowRoot != null) return topAppWindowRoot
-
-        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
-        if (activeRoot != null) return activeRoot
-
-        val source = runCatching { event?.source }.getOrNull() ?: return null
-        var node: AccessibilityNodeInfo = source
-        var hops = 0
-        while (hops < 20) {
-            val parent = runCatching { node.parent }.getOrNull() ?: break
-            node = parent
-            hops += 1
-        }
-        return node
+        return runCatching { rootInActiveWindow }.getOrNull()
     }
 
     private fun cancelFollowUpScan() {
@@ -279,6 +312,7 @@ class ClearPopAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         _isServiceConnected.value = false
         cancelFollowUpScan()
+        scanChannel.close()
         mainHandler.post {
             floatingPicker?.hide()
             floatingPicker = null
@@ -299,10 +333,11 @@ class ClearPopAccessibilityService : AccessibilityService() {
                         serviceScope.launch {
                             repo.saveCustomRule(rule)
                             mainHandler.post {
+                                val scopeHint = rule.activityKeyword?.let { " @ $it" }.orEmpty()
                                 Toast.makeText(
                                     applicationContext,
-                                    "静屏：已保存规则「${rule.name}」",
-                                    Toast.LENGTH_SHORT,
+                                    "静屏：已保存精准规则「${rule.name}$scopeHint」",
+                                    Toast.LENGTH_LONG,
                                 ).show()
                             }
                         }
@@ -317,7 +352,7 @@ class ClearPopAccessibilityService : AccessibilityService() {
     }
 
     private fun captureCurrentSnapshot(): WindowSnapshot? {
-        val root = resolveBestRoot(null) ?: return null
+        val root = resolveBestRoot() ?: return null
         val pkg = root.packageName?.toString()?.takeIf { it.isNotBlank() } ?: currentPackage
         if (pkg.isBlank()) return null
         val metrics = resources.displayMetrics

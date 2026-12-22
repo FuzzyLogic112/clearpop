@@ -128,8 +128,15 @@ class FloatingPickerController(
             return
         }
 
+        val maxBoxW = (snapshot.screenWidth.coerceAtLeast(1) * 0.85f).toInt()
+        val maxBoxH = (snapshot.screenHeight.coerceAtLeast(1) * 0.72f).toInt()
         val clickableNodes = snapshot.nodes.filter {
-            it.visibleToUser && it.enabled && it.bounds.isValid && (it.clickable || !it.viewIdResourceName.isNullOrBlank())
+            it.visibleToUser &&
+                it.enabled &&
+                it.bounds.isValid &&
+                it.bounds.width <= maxBoxW &&
+                it.bounds.height <= maxBoxH &&
+                (it.clickable || !it.viewIdResourceName.isNullOrBlank())
         }
 
         val pickerCanvas = PickerOverlayView(
@@ -244,6 +251,7 @@ class FloatingPickerController(
             tapY: Float,
         ): CustomRule {
             val shortApp = win.packageName.substringAfterLast('.')
+            val activityTag = win.activityClassName?.substringAfterLast('.')?.takeIf { it.isNotBlank() }
             val id = "cap-${UUID.randomUUID().toString().take(8)}"
             val now = System.currentTimeMillis()
 
@@ -253,6 +261,7 @@ class FloatingPickerController(
                     id = id,
                     name = "$shortApp · #$entry",
                     packageName = win.packageName,
+                    activityKeyword = activityTag,
                     matchMode = CustomMatchMode.VIEW_ID,
                     viewId = node.viewIdResourceName,
                     createdAtMs = now,
@@ -266,6 +275,7 @@ class FloatingPickerController(
                     id = id,
                     name = "$shortApp · $label",
                     packageName = win.packageName,
+                    activityKeyword = activityTag,
                     matchMode = CustomMatchMode.KEYWORD,
                     keyword = label,
                     maxTextLength = (label.length + 4).coerceAtMost(24),
@@ -279,7 +289,7 @@ class FloatingPickerController(
                 id = id,
                 name = "$shortApp · 坐标(${(xr * 100).toInt()}%,${(yr * 100).toInt()}%)",
                 packageName = win.packageName,
-                activityKeyword = win.activityClassName?.substringAfterLast('.'),
+                activityKeyword = activityTag,
                 matchMode = CustomMatchMode.RELATIVE_POINT,
                 xRatio = xr,
                 yRatio = yr,

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.fuzzylogic112.clearpop.core.backup.RuleJsonCodec
+import io.github.fuzzylogic112.clearpop.core.engine.AppSpecificRules
 import io.github.fuzzylogic112.clearpop.core.model.BuiltinStrategy
 import io.github.fuzzylogic112.clearpop.core.model.CustomMatchMode
 import io.github.fuzzylogic112.clearpop.core.model.CustomRule
@@ -99,6 +100,35 @@ fun RulesScreen(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("新增规则", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+
+        item {
+            FrostCard(cornerRadius = 18.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "FastQuery 毫秒级精准适配",
+                        color = p.inkPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FrostPill(
+                        text = "已内置 ${AppSpecificRules.SUPPORTED_APPS.size} 款 + 4 大 SDK",
+                        tintBg = p.okSoft,
+                        tintText = p.ok,
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "已内置精确规则：${AppSpecificRules.SUPPORTED_APPS.joinToString(" · ")}，以及穿山甲 / 优量汇 / 快手 / 百青藤开屏与插屏 ID。所有规则均限定页面与启动窗口，绝不误关正常页面。",
+                    color = p.inkMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.5.sp,
+                )
             }
         }
 
