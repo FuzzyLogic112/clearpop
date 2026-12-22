@@ -1,18 +1,19 @@
 package io.github.fuzzylogic112.clearpop.core.engine
 
 /**
- * Prevents runaway repeated clicks and screen flickering by combining:
- * 1. Per-session target-fingerprint circuit breaker (at most 1 initial click + 1 optional
- *    gesture escalation if the exact same button is still on screen; afterwards locked
- *    for the session so ClearPop never spams an un-dismissable control).
- * 2. Per-rule cooldown and sliding per-window burst cap.
- * 3. Automatic session reset when the foreground package changes (user leaves & re-opens app).
+ * Prevents runaway repeated clicks, screen flickering, and false hits by combining:
+ * 1. True foreground-app session tracking (ignores transient systemui/IME/overlay noise so
+ *    status-bar speed ticks like "0.07 KB/s" NEVER wipe active app locks!).
+ * 2. App-launch elapsed time tracking (enables strict splash-window caps, e.g. 8s).
+ * 3. Per-session target-fingerprint circuit breaker (at most 1 initial click + 1 optional
+ *    gesture escalation if the exact same button lingers; then locked for the whole session).
+ * 4. Per-session rule actionMaximum cap + per-rule cooldown + sliding per-window burst cap.
  */
 class CooldownTracker(
     private val burstWindowMs: Long = 6_000L,
     private val targetRetryMinIntervalMs: Long = 450L,
     private val targetRetryMaxWindowMs: Long = 2_800L,
-    private val targetLockDurationMs: Long = 20_000L,
+    private val targetLockDurationMs: Long = 60_000L,
 ) {
     enum class TargetGate {
         ALLOW_INITIAL,
@@ -28,24 +29,46 @@ class CooldownTracker(
     )
 
     private var activePackage: String? = null
+    private var sessionStartedAtMs: Long = -1L
     private val lastRuleTriggerMs = HashMap<String, Long>()
+    private val sessionRuleTriggerCounts = HashMap<String, Int>()
     private val windowBurstTimestamps = HashMap<String, ArrayDeque<Long>>()
     private val sessionTargetAttempts = HashMap<String, TargetAttempt>()
 
     /**
-     * Call whenever the foreground package changes so returning to an app starts a clean session
-     * and stale package entries never accumulate in memory.
+     * Updates the true foreground application session.
+     * Transient system overlays (status bar, systemui, IMEs, ClearPop itself) are strictly ignored
+     * so they NEVER reset the user's current app session or wipe target circuit-breakers.
      */
     @Synchronized
-    fun onForegroundPackageChanged(packageName: String) {
+    fun onForegroundPackageChanged(packageName: String, nowMs: Long = 0L) {
         if (packageName.isBlank()) return
+        if (BuiltinRules.isTransientOverlayPackage(packageName)) return
+
         if (activePackage != packageName) {
             val keepPrefix = "$packageName::"
             sessionTargetAttempts.keys.removeAll { !it.startsWith(keepPrefix) }
             lastRuleTriggerMs.keys.removeAll { !it.startsWith(keepPrefix) }
+            sessionRuleTriggerCounts.keys.removeAll { !it.startsWith(keepPrefix) }
             windowBurstTimestamps.keys.removeAll { !it.startsWith(keepPrefix) }
             activePackage = packageName
+            sessionStartedAtMs = if (nowMs > 0L) nowMs else -1L
         }
+    }
+
+    /**
+     * Returns elapsed milliseconds since the user entered [packageName] in the current session.
+     * Initializes session start lazily on first evaluation if [onForegroundPackageChanged] had
+     * not yet recorded a timestamp.
+     */
+    @Synchronized
+    fun elapsedInCurrentSessionMs(packageName: String, nowMs: Long): Long {
+        if (activePackage != packageName) {
+            onForegroundPackageChanged(packageName, nowMs)
+        } else if (sessionStartedAtMs < 0L) {
+            sessionStartedAtMs = nowMs
+        }
+        return (nowMs - sessionStartedAtMs).coerceAtLeast(0L)
     }
 
     @Synchronized
@@ -56,8 +79,14 @@ class CooldownTracker(
         cooldownMs: Long,
         maxClicksPerWindow: Int,
         nowMs: Long,
+        maxTriggersPerSession: Int = Int.MAX_VALUE,
     ): Boolean {
         val ruleKey = "$packageName::$ruleId"
+        val sessionCount = sessionRuleTriggerCounts[ruleKey] ?: 0
+        if (sessionCount >= maxTriggersPerSession.coerceAtLeast(1)) {
+            return false
+        }
+
         val lastMs = lastRuleTriggerMs[ruleKey]
         if (lastMs != null && nowMs - lastMs < cooldownMs.coerceAtLeast(0L)) {
             return false
@@ -74,14 +103,6 @@ class CooldownTracker(
         return true
     }
 
-    /**
-     * Target-aware gate that allows:
-     * - First clean attempt (when rule cooldown & burst cap allow)
-     * - At most ONE gesture-escalation retry if an ACTION_CLICK did not dismiss the same button
-     *   after [targetRetryMinIntervalMs] (within [targetRetryMaxWindowMs])
-     * - Blocks all further clicks on that exact same target until [targetLockDurationMs] elapses
-     *   or the user leaves the app.
-     */
     @Synchronized
     fun evaluateTargetGate(
         packageName: String,
@@ -91,6 +112,7 @@ class CooldownTracker(
         cooldownMs: Long,
         maxClicksPerWindow: Int,
         nowMs: Long,
+        maxTriggersPerSession: Int = Int.MAX_VALUE,
     ): TargetGate {
         val targetKey = "$packageName::${activityClassName.orEmpty()}::$ruleId::$targetFingerprint"
         val existing = sessionTargetAttempts[targetKey]
@@ -99,12 +121,9 @@ class CooldownTracker(
             val sinceLast = nowMs - existing.lastAttemptMs
             val sinceFirst = nowMs - existing.firstAttemptMs
 
-            // Expired lock -> treat as fresh target
             if (sinceLast >= targetLockDurationMs) {
                 sessionTargetAttempts.remove(targetKey)
             } else {
-                // Allow a single clean gesture escalation if the first click was ACTION_CLICK
-                // and the same button is still visibly lingering on screen.
                 val canEscalate = existing.attempts == 1 &&
                     !existing.usedGestureAlready &&
                     sinceLast >= targetRetryMinIntervalMs &&
@@ -113,7 +132,17 @@ class CooldownTracker(
             }
         }
 
-        return if (canTrigger(packageName, activityClassName, ruleId, cooldownMs, maxClicksPerWindow, nowMs)) {
+        return if (
+            canTrigger(
+                packageName = packageName,
+                activityClassName = activityClassName,
+                ruleId = ruleId,
+                cooldownMs = cooldownMs,
+                maxClicksPerWindow = maxClicksPerWindow,
+                nowMs = nowMs,
+                maxTriggersPerSession = maxTriggersPerSession,
+            )
+        ) {
             TargetGate.ALLOW_INITIAL
         } else {
             TargetGate.BLOCKED
@@ -128,9 +157,18 @@ class CooldownTracker(
         nowMs: Long,
         targetFingerprint: String = "",
         usedGesture: Boolean = false,
+        isRetryEscalation: Boolean = false,
     ) {
+        if (activePackage == null && !BuiltinRules.isTransientOverlayPackage(packageName)) {
+            activePackage = packageName
+            sessionStartedAtMs = nowMs
+        }
+
         val ruleKey = "$packageName::$ruleId"
         lastRuleTriggerMs[ruleKey] = nowMs
+        if (!isRetryEscalation) {
+            sessionRuleTriggerCounts[ruleKey] = (sessionRuleTriggerCounts[ruleKey] ?: 0) + 1
+        }
 
         val winKey = "$packageName::${activityClassName.orEmpty()}"
         val queue = windowBurstTimestamps.getOrPut(winKey) { ArrayDeque() }
@@ -160,7 +198,9 @@ class CooldownTracker(
     @Synchronized
     fun clear() {
         activePackage = null
+        sessionStartedAtMs = -1L
         lastRuleTriggerMs.clear()
+        sessionRuleTriggerCounts.clear()
         windowBurstTimestamps.clear()
         sessionTargetAttempts.clear()
     }

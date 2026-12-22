@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import io.github.fuzzylogic112.clearpop.ClearPopApp
 import io.github.fuzzylogic112.clearpop.MainActivity
+import io.github.fuzzylogic112.clearpop.core.engine.BuiltinRules
 import io.github.fuzzylogic112.clearpop.core.engine.PopupRuleEngine
 import io.github.fuzzylogic112.clearpop.core.model.CustomRule
 import io.github.fuzzylogic112.clearpop.core.model.EngineSettings
@@ -93,19 +94,28 @@ class ClearPopAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val nowMs = System.currentTimeMillis()
         val eventPkg = event.packageName?.toString().orEmpty()
 
-        if (eventPkg.isNotBlank() && eventPkg != currentPackage) {
-            currentPackage = eventPkg
-            currentActivity = null
-            cancelFollowUpScan()
-            engine.onForegroundPackageChanged(eventPkg)
+        // Ignore transient systemui / status-bar speed ticks / IMEs / ClearPop's own overlay
+        // so they NEVER wipe the real foreground app's session locks or trigger spam loops.
+        if (eventPkg.isNotBlank() && BuiltinRules.isTransientOverlayPackage(eventPkg)) {
+            return
         }
 
+        val nowMs = System.currentTimeMillis()
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (eventPkg.isNotBlank() && eventPkg != currentPackage) {
+                currentPackage = eventPkg
+                currentActivity = null
+                cancelFollowUpScan()
+                engine.onForegroundPackageChanged(eventPkg, nowMs)
+            }
             val cls = event.className?.toString()
-            if (!cls.isNullOrBlank() && !cls.startsWith("android.widget.") && !cls.startsWith("android.view.")) {
+            if (eventPkg == currentPackage &&
+                !cls.isNullOrBlank() &&
+                !cls.startsWith("android.widget.") &&
+                !cls.startsWith("android.view.")
+            ) {
                 currentActivity = cls
             }
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
@@ -123,12 +133,12 @@ class ClearPopAccessibilityService : AccessibilityService() {
 
         val root = resolveBestRoot(event) ?: return
         val pkg = root.packageName?.toString()?.takeIf { it.isNotBlank() } ?: currentPackage
-        if (pkg.isBlank()) return
+        if (pkg.isBlank() || BuiltinRules.isTransientOverlayPackage(pkg)) return
 
         if (pkg != currentPackage) {
             currentPackage = pkg
             currentActivity = null
-            engine.onForegroundPackageChanged(pkg)
+            engine.onForegroundPackageChanged(pkg, nowMs)
         }
 
         val metrics = resources.displayMetrics
@@ -236,7 +246,10 @@ class ClearPopAccessibilityService : AccessibilityService() {
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
             .sortedByDescending { it.layer }
             .mapNotNull { runCatching { it.root }.getOrNull() }
-            .firstOrNull { !it.packageName.isNullOrBlank() && it.packageName != packageName }
+            .firstOrNull {
+                val rPkg = it.packageName?.toString().orEmpty()
+                rPkg.isNotBlank() && !BuiltinRules.isTransientOverlayPackage(rPkg)
+            }
 
         if (topAppWindowRoot != null) return topAppWindowRoot
 

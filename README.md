@@ -57,7 +57,7 @@
 git clone https://github.com/FuzzyLogic112/clearpop.git
 cd clearpop
 
-# 运行 55 项 JVM 核心单元测试（含防刷屏熔断、超大父容器保护、信息流误点隔离、多品牌白名单与 ROM 向导、Manifest 零联网断言）
+# 运行 59 项 JVM 核心单元测试（含状态栏事件防刷屏免疫、8秒开屏窗口、非广告页排除、天猫校园专项规则、多品牌白名单与 Manifest 零联网断言）
 ./gradlew testDebugUnitTest
 
 # 运行 Android Lint 静态检查与构建
@@ -65,7 +65,7 @@ cd clearpop
 ```
 
 ### 已验证项
-- `./gradlew testDebugUnitTest`：5 个测试文件 / **55 项核心单元测试全部通过**（含开屏/弹窗/上下文正负例、同按钮会话级熔断防刷屏、禁止点击超大广告父容器、信息流卡片与反馈窗隔离、华为/荣耀/小米/OPPO/vivo/三星/魅族白名单与保活向导、XML DOM 级 `LAUNCHER` 入口校验与零联网断言）。
+- `./gradlew testDebugUnitTest`：5 个测试文件 / **59 项核心单元测试全部通过**（含状态栏/悬浮球/输入法事件免疫防刷屏、8 秒开屏窗口与非广告页排除、天猫校园 `com.tmall.campus.and` 专项精准规则、同按钮会话级熔断、禁止点击超大广告父容器、多品牌白名单与保活向导、XML DOM 级 `LAUNCHER` 入口校验与零联网断言）。
 - `./gradlew lintDebug` & `assembleRelease`：GitHub Actions（`ubuntu-latest` + JDK 21 + Android SDK 35）全绿通过，且经 `aapt2 dump badging` 实测确认 `launchable-activity: io.github.fuzzylogic112.clearpop.MainActivity`、经 `aapt2 dump permissions` 实测最终 APK 二进制 **0 网络权限**、`apksigner verify` v1/v2/v3 签名校验通过。
 - *未实测说明*：界面预览图 `docs/preview.png` 为按 Compose 组件结构绘制的视觉展示图；实机已在小米澎湃OS 真机打开验证主界面与悬浮窗授权，多品牌全量弹窗场景仍持续迭代中。
 
@@ -85,7 +85,7 @@ clearpop/
 │       ├── data/                  # Room 本地数据库与 DataStore 偏好设置
 │       ├── service/               # 无障碍服务、节点快照映射、悬浮采集球与快捷磁贴
 │       └── ui/                    # Jetpack Compose 4 套冰雾画风与 4 大主页面
-├── app/src/test/                  # 55 项 JVM 单元测试
+├── app/src/test/                  # 59 项 JVM 单元测试
 ├── docs/preview.png               # 原生界面预览图（右下角标注编程语言）
 ├── .gitattributes                 # 确保 GitHub 右侧 Languages 准确主显 Kotlin
 ├── LICENSE                        # MIT License

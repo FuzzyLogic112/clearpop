@@ -141,9 +141,9 @@ class PopupRuleEngineTest {
     }
 
     @Test
-    fun `matches generic close icon ONLY when window has promo ad context and NOT in top-left nav bar`() {
+    fun `never clicks generic close button on shopping promo pages to prevent false closing of non-ad pages`() {
         val engine = PopupRuleEngine()
-        val promoWin = makeWindow(
+        val promoPage = makeWindow(
             nodes = listOf(
                 UiNodeSnapshot(
                     nodeId = 1,
@@ -158,10 +158,7 @@ class PopupRuleEngineTest {
                 ),
             ),
         )
-        val decision = engine.evaluate(promoWin, defaultSettings)
-        assertNotNull(decision)
-        assertEquals("builtin:POPUP_CLOSE", decision!!.ruleId)
-        assertEquals(2, (decision.action as MatchAction.ClickNode).nodeId)
+        assertNull(engine.evaluate(promoPage, defaultSettings))
     }
 
     @Test
@@ -405,9 +402,164 @@ class PopupRuleEngineTest {
         assertNull(engine.evaluate(win, defaultSettings, nowMs = 25_000L))
 
         // Leaving app and returning starts a clean session -> skips immediately again
-        engine.onForegroundPackageChanged("com.miui.home")
-        engine.onForegroundPackageChanged(win.packageName)
+        engine.onForegroundPackageChanged("com.miui.home", nowMs = 25_500L)
+        engine.onForegroundPackageChanged(win.packageName, nowMs = 26_000L)
         assertNotNull(engine.evaluate(win, defaultSettings, nowMs = 26_000L))
+    }
+
+    @Test
+    fun `transient systemui status bar ticks and ClearPop overlay NEVER wipe foreground app locks`() {
+        val engine = PopupRuleEngine(CooldownTracker())
+        val win = makeWindow(
+            pkg = "com.tmall.campus.and",
+            activity = "com.tmall.campus.and.main.MainActivity",
+            nodes = listOf(
+                UiNodeSnapshot(
+                    nodeId = 1,
+                    viewIdResourceName = "com.tmall.campus.and:id/close_btn",
+                    clickable = true,
+                    bounds = NodeBounds(490, 1700, 590, 1800),
+                ),
+            ),
+        )
+        val first = engine.evaluate(win, defaultSettings, nowMs = 10_000L)
+        assertNotNull(first)
+        engine.recordTriggered(first!!, win.activityClassName, nowMs = 10_000L, usedGesture = true)
+
+        // Simulate Xiaomi status bar speed ("0.07 KB/s") & ClearPop floating orb firing every second
+        engine.onForegroundPackageChanged("com.android.systemui", nowMs = 11_000L)
+        engine.onForegroundPackageChanged("io.github.fuzzylogic112.clearpop", nowMs = 11_200L)
+        engine.onForegroundPackageChanged("com.sohu.inputmethod.sogou.xiaomi", nowMs = 11_500L)
+        engine.onForegroundPackageChanged("com.tmall.campus.and", nowMs = 12_000L)
+
+        // Lock MUST survive transient overlays — zero repeated clicking!
+        assertNull(engine.evaluate(win, defaultSettings, nowMs = 12_000L))
+        assertNull(engine.evaluate(win, defaultSettings, nowMs = 18_000L))
+    }
+
+    @Test
+    fun `disables global splash skip after 8-second launch window to stop false hits on in-app skip buttons`() {
+        val engine = PopupRuleEngine(CooldownTracker())
+        engine.onForegroundPackageChanged("com.demo.reader", nowMs = 10_000L)
+        val inAppSkip = makeWindow(
+            pkg = "com.demo.reader",
+            activity = "com.demo.reader.ProfileSetupActivity",
+            nodes = listOf(
+                UiNodeSnapshot(nodeId = 1, text = "跳过", clickable = true, bounds = NodeBounds(860, 120, 1020, 190)),
+            ),
+        )
+        // After 9 seconds inside the app, "跳过" is NOT a splash ad -> must NOT click!
+        assertNull(engine.evaluate(inAppSkip, defaultSettings, nowMs = 19_000L))
+    }
+
+    @Test
+    fun `never clicks skip on non-splash login, video, or shopping screens even within launch window`() {
+        val engine = PopupRuleEngine(CooldownTracker())
+        val loginScreen = makeWindow(
+            pkg = "com.demo.auth",
+            nodes = listOf(
+                UiNodeSnapshot(nodeId = 1, text = "我已阅读并同意用户协议", bounds = NodeBounds(80, 1500, 900, 1580)),
+                UiNodeSnapshot(nodeId = 2, text = "跳过", clickable = true, bounds = NodeBounds(860, 120, 1020, 190)),
+            ),
+        )
+        assertNull(engine.evaluate(loginScreen, defaultSettings, nowMs = 10_500L))
+
+        val cartScreen = makeWindow(
+            pkg = "com.demo.mall",
+            nodes = listOf(
+                UiNodeSnapshot(nodeId = 1, text = "购物车", bounds = NodeBounds(400, 100, 680, 170)),
+                UiNodeSnapshot(nodeId = 2, text = "跳过", clickable = true, bounds = NodeBounds(860, 120, 1020, 190)),
+            ),
+        )
+        assertNull(engine.evaluate(cartScreen, defaultSettings, nowMs = 10_500L))
+    }
+
+    @Test
+    fun `matches Tmall Campus fullscreen ad, card ad, splash toSkip, and notify prompt cleanly without looping`() {
+        // 1. Fullscreen ad close_btn on MainActivity
+        val engine1 = PopupRuleEngine(CooldownTracker())
+        val mainPopup = makeWindow(
+            pkg = "com.tmall.campus.and",
+            activity = "com.tmall.campus.and.main.MainActivity",
+            nodes = listOf(
+                UiNodeSnapshot(
+                    nodeId = 10,
+                    viewIdResourceName = "com.tmall.campus.and:id/close_btn",
+                    clickable = true,
+                    bounds = NodeBounds(490, 1720, 590, 1820),
+                ),
+            ),
+        )
+        val d1 = engine1.evaluate(mainPopup, defaultSettings, nowMs = 10_000L)
+        assertNotNull(d1)
+        assertEquals("app:tmall_campus:fullscreen_ad", d1!!.ruleId)
+
+        // 2. Card ad iv_close_ad on ToolsCaptureActivity
+        val engine2 = PopupRuleEngine(CooldownTracker())
+        val cardAd = makeWindow(
+            pkg = "com.tmall.campus.and",
+            activity = "com.tmall.campus.scancode.activity.ToolsCaptureActivity",
+            nodes = listOf(
+                UiNodeSnapshot(
+                    nodeId = 11,
+                    viewIdResourceName = "com.tmall.campus.and:id/iv_close_ad",
+                    clickable = true,
+                    bounds = NodeBounds(920, 420, 1000, 500),
+                ),
+            ),
+        )
+        val d2 = engine2.evaluate(cardAd, defaultSettings, nowMs = 10_000L)
+        assertNotNull(d2)
+        assertEquals("app:tmall_campus:card_ad", d2!!.ruleId)
+
+        // 3. Notification permission nagging ("获取通知权限" + "再想想")
+        val engine3 = PopupRuleEngine(CooldownTracker())
+        val notifyDialog = makeWindow(
+            pkg = "com.tmall.campus.and",
+            activity = "com.tmall.campus.and.main.MainActivity",
+            nodes = listOf(
+                UiNodeSnapshot(nodeId = 1, text = "获取通知权限", bounds = NodeBounds(200, 900, 880, 980)),
+                UiNodeSnapshot(nodeId = 2, text = "再想想", clickable = true, bounds = NodeBounds(200, 1300, 500, 1400)),
+            ),
+        )
+        val d3 = engine3.evaluate(notifyDialog, defaultSettings, nowMs = 10_000L)
+        assertNotNull(d3)
+        assertEquals("app:tmall_campus:notify_prompt", d3!!.ruleId)
+
+        // 4. Splash toSkip button & spaced "跳 过"
+        val engine4 = PopupRuleEngine(CooldownTracker())
+        val splashWin = makeWindow(
+            pkg = "com.tmall.campus.and",
+            activity = "com.tmall.campus.launcher.SplashActivity",
+            nodes = listOf(
+                UiNodeSnapshot(
+                    nodeId = 12,
+                    viewIdResourceName = "com.tmall.campus.and:id/toSkip",
+                    text = "跳 过",
+                    clickable = true,
+                    bounds = NodeBounds(860, 110, 1020, 185),
+                ),
+            ),
+        )
+        val d4 = engine4.evaluate(splashWin, defaultSettings, nowMs = 10_000L)
+        assertNotNull(d4)
+        assertEquals("builtin:SPLASH_SKIP", d4!!.ruleId)
+
+        // 5. Non-ad top-left close icon on CampusWebActivity MUST NOT be clicked
+        val engine5 = PopupRuleEngine(CooldownTracker())
+        val topLeftNav = makeWindow(
+            pkg = "com.tmall.campus.and",
+            activity = "com.tmall.campus.bizwebview.ui.CampusWebActivity",
+            nodes = listOf(
+                UiNodeSnapshot(
+                    nodeId = 13,
+                    viewIdResourceName = "com.tmall.campus.and:id/iv_close",
+                    clickable = true,
+                    bounds = NodeBounds(20, 90, 110, 180),
+                ),
+            ),
+        )
+        assertNull(engine5.evaluate(topLeftNav, defaultSettings, nowMs = 10_000L))
     }
 
     @Test
@@ -577,7 +729,7 @@ class PopupRuleEngineTest {
                 UiNodeSnapshot(
                     nodeId = 3,
                     parentId = 2,
-                    contentDescription = "关闭弹窗",
+                    contentDescription = "关闭广告",
                     clickable = false,
                     bounds = NodeBounds(880, 340, 940, 400),
                 ),

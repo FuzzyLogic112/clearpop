@@ -17,8 +17,8 @@ import io.github.fuzzylogic112.clearpop.core.model.WindowSnapshot
 class PopupRuleEngine(
     private val cooldownTracker: CooldownTracker = CooldownTracker(),
 ) {
-    fun onForegroundPackageChanged(packageName: String) {
-        cooldownTracker.onForegroundPackageChanged(packageName)
+    fun onForegroundPackageChanged(packageName: String, nowMs: Long = 0L) {
+        cooldownTracker.onForegroundPackageChanged(packageName, nowMs)
     }
 
     fun evaluate(
@@ -37,6 +37,7 @@ class PopupRuleEngine(
         // Guard 2: Never interrupt while the user is actively editing a focused text field
         if (window.nodes.any { it.editable && it.focused && it.visibleToUser }) return null
 
+        val elapsedInSessionMs = cooldownTracker.elapsedInCurrentSessionMs(window.packageName, nowMs)
         val nodeIndex = window.nodes.associateBy { it.nodeId }
 
         // Priority 1: User Custom Rules (exact package or wildcard '*')
@@ -50,11 +51,45 @@ class PopupRuleEngine(
             }
 
             val candidate = evaluateCustomRule(rule, window, nodeIndex) ?: continue
-            val gated = applyTargetGate(candidate, window, settings, nowMs)
+            val gated = applyTargetGate(
+                candidate = candidate,
+                window = window,
+                settings = settings,
+                nowMs = nowMs,
+                maxTriggersPerSession = 3,
+            )
             if (gated != null) return gated
         }
 
-        // Priority 2: Built-in general popup/splash strategies
+        // Priority 2: Curated app-specific precision rules (e.g., 天猫校园 com.tmall.campus.and)
+        val appMatch = AppSpecificRules.match(window, settings.enabledBuiltins, nodeIndex)
+        if (appMatch != null) {
+            val candidate = MatchDecision(
+                ruleId = appMatch.ruleId,
+                ruleName = appMatch.ruleName,
+                source = MatchSource.BUILTIN,
+                packageName = window.packageName,
+                matchedLabel = appMatch.target.label,
+                cooldownMs = appMatch.cooldownMs,
+                action = MatchAction.ClickNode(
+                    nodeId = appMatch.target.node.nodeId,
+                    fallbackX = appMatch.target.node.bounds.centerX,
+                    fallbackY = appMatch.target.node.bounds.centerY,
+                    preferGesture = appMatch.target.preferGesture,
+                ),
+                targetFingerprint = buildFingerprint(appMatch.target.node),
+            )
+            val gated = applyTargetGate(
+                candidate = candidate,
+                window = window,
+                settings = settings,
+                nowMs = nowMs,
+                maxTriggersPerSession = appMatch.maxTriggersPerSession,
+            )
+            if (gated != null) return gated
+        }
+
+        // Priority 3: Built-in high-precision global rules
         val orderedBuiltins = listOf(
             BuiltinStrategy.SPLASH_SKIP,
             BuiltinStrategy.POPUP_CLOSE,
@@ -64,12 +99,20 @@ class PopupRuleEngine(
 
         for (strategy in orderedBuiltins) {
             if (strategy !in settings.enabledBuiltins) continue
+
+            // Splash skip ONLY runs during the first 8 seconds after launching/switching into an app.
+            // Eliminates false hits on normal in-app "跳过" buttons while browsing!
+            if (strategy == BuiltinStrategy.SPLASH_SKIP && elapsedInSessionMs > SPLASH_MATCH_WINDOW_MS) {
+                continue
+            }
+
             val matched = BuiltinRules.matchStrategy(strategy, window, nodeIndex) ?: continue
             val ruleId = "builtin:${strategy.name}"
-            val effectiveCooldown = when (strategy) {
-                BuiltinStrategy.SPLASH_SKIP -> settings.cooldownMs.coerceAtLeast(3_500L)
-                BuiltinStrategy.POPUP_CLOSE -> settings.cooldownMs.coerceAtLeast(2_000L)
-                BuiltinStrategy.UPDATE_RATING, BuiltinStrategy.TEEN_NOTICE -> settings.cooldownMs.coerceAtLeast(2_500L)
+            val (effectiveCooldown, maxPerSession) = when (strategy) {
+                BuiltinStrategy.SPLASH_SKIP -> settings.cooldownMs.coerceAtLeast(4_000L) to 1
+                BuiltinStrategy.POPUP_CLOSE -> settings.cooldownMs.coerceAtLeast(3_000L) to 2
+                BuiltinStrategy.UPDATE_RATING -> settings.cooldownMs.coerceAtLeast(4_000L) to 1
+                BuiltinStrategy.TEEN_NOTICE -> settings.cooldownMs.coerceAtLeast(4_000L) to 1
             }
             val fingerprint = buildFingerprint(matched.node)
             val candidate = MatchDecision(
@@ -88,7 +131,13 @@ class PopupRuleEngine(
                 targetFingerprint = fingerprint,
             )
 
-            val gated = applyTargetGate(candidate, window, settings, nowMs)
+            val gated = applyTargetGate(
+                candidate = candidate,
+                window = window,
+                settings = settings,
+                nowMs = nowMs,
+                maxTriggersPerSession = maxPerSession,
+            )
             if (gated != null) return gated
         }
 
@@ -111,6 +160,7 @@ class PopupRuleEngine(
             nowMs = nowMs,
             targetFingerprint = decision.targetFingerprint,
             usedGesture = usedGesture,
+            isRetryEscalation = decision.isRetryEscalation,
         )
     }
 
@@ -123,6 +173,7 @@ class PopupRuleEngine(
         window: WindowSnapshot,
         settings: EngineSettings,
         nowMs: Long,
+        maxTriggersPerSession: Int,
     ): MatchDecision? {
         val gate = cooldownTracker.evaluateTargetGate(
             packageName = window.packageName,
@@ -132,6 +183,7 @@ class PopupRuleEngine(
             cooldownMs = candidate.cooldownMs,
             maxClicksPerWindow = settings.maxClicksPerWindow,
             nowMs = nowMs,
+            maxTriggersPerSession = maxTriggersPerSession,
         )
         return when (gate) {
             CooldownTracker.TargetGate.ALLOW_INITIAL -> candidate
@@ -187,7 +239,7 @@ class PopupRuleEngine(
                     source = MatchSource.CUSTOM,
                     packageName = window.packageName,
                     matchedLabel = matchedNode.text?.trim()?.takeIf { it.isNotEmpty() } ?: targetId,
-                    cooldownMs = rule.cooldownMs.coerceAtLeast(1_500L),
+                    cooldownMs = rule.cooldownMs.coerceAtLeast(2_000L),
                     action = MatchAction.ClickNode(
                         nodeId = target.nodeId,
                         fallbackX = target.bounds.centerX,
@@ -221,7 +273,7 @@ class PopupRuleEngine(
                     source = MatchSource.CUSTOM,
                     packageName = window.packageName,
                     matchedLabel = label,
-                    cooldownMs = rule.cooldownMs.coerceAtLeast(1_500L),
+                    cooldownMs = rule.cooldownMs.coerceAtLeast(2_000L),
                     action = MatchAction.ClickNode(
                         nodeId = target.nodeId,
                         fallbackX = target.bounds.centerX,
@@ -247,7 +299,7 @@ class PopupRuleEngine(
                     source = MatchSource.CUSTOM,
                     packageName = window.packageName,
                     matchedLabel = "坐标(${(xr * 100).toInt()}%, ${(yr * 100).toInt()}%)",
-                    cooldownMs = rule.cooldownMs.coerceAtLeast(2_000L),
+                    cooldownMs = rule.cooldownMs.coerceAtLeast(2_500L),
                     action = MatchAction.TapCoordinate(
                         x = absX,
                         y = absY,
@@ -265,5 +317,9 @@ class PopupRuleEngine(
         val actualEntry = BuiltinRules.extractResourceEntry(actual)
         val expectedEntry = BuiltinRules.extractResourceEntry(expected)
         return actualEntry != null && actualEntry == expectedEntry
+    }
+
+    companion object {
+        const val SPLASH_MATCH_WINDOW_MS = 8_000L
     }
 }

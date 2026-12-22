@@ -12,17 +12,48 @@ data class ResolvedClickTarget(
 
 object BuiltinRules {
     /**
+     * System overlays, status bars, IMEs, and ClearPop itself that emit frequent background
+     * AccessibilityEvents (e.g., live status-bar network speed "0.07 KB/s" or floating orb)
+     * and must NEVER be treated as a foreground app switch.
+     */
+    val TRANSIENT_OVERLAY_PACKAGES: Set<String> = setOf(
+        "io.github.fuzzylogic112.clearpop",
+        "io.github.fuzzylogic112.clearpop.debug",
+        "android",
+        "com.android.systemui",
+        "com.sohu.inputmethod.sogou",
+        "com.sohu.inputmethod.sogou.xiaomi",
+        "com.sohu.inputmethod.sogou.oppo",
+        "com.sohu.inputmethod.sogou.vivo",
+        "com.baidu.input",
+        "com.baidu.input_mi",
+        "com.baidu.input_huawei",
+        "com.baidu.input_oppo",
+        "com.baidu.input_vivo",
+        "com.iflytek.inputmethod",
+        "com.iflytek.inputmethod.miui",
+        "com.huawei.ohos.inputmethod",
+        "com.hihonor.inputmethod",
+        "com.samsung.android.honeyboard",
+        "com.meizu.flyme.input",
+        "com.tencent.wetype",
+        "com.tencent.qqpinyin",
+        "com.google.android.inputmethod.latin",
+    )
+
+    fun isTransientOverlayPackage(packageName: String): Boolean {
+        if (packageName in TRANSIENT_OVERLAY_PACKAGES) return true
+        val lower = packageName.lowercase()
+        return lower.contains("inputmethod") || lower.endsWith(".ime") || lower.contains("keyboard")
+    }
+
+    /**
      * Core system, launcher, OEM security/installer, IME, and sensitive banking packages
      * skipped by default across Xiaomi/HyperOS, Huawei/HarmonyOS, Honor/MagicOS, OPPO/ColorOS,
      * vivo/OriginOS, Samsung/OneUI, Meizu/Flyme, and AOSP.
      */
-    val DEFAULT_SAFE_WHITELIST: Set<String> = setOf(
-        // ClearPop itself
-        "io.github.fuzzylogic112.clearpop",
-        "io.github.fuzzylogic112.clearpop.debug",
+    val DEFAULT_SAFE_WHITELIST: Set<String> = TRANSIENT_OVERLAY_PACKAGES + setOf(
         // Core Android system & installers
-        "android",
-        "com.android.systemui",
         "com.android.settings",
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
@@ -64,25 +95,6 @@ object BuiltinRules {
         "com.samsung.android.lool",
         "com.samsung.android.packageinstaller",
         "com.meizu.safe",
-        // Input Methods (IMEs across all OEMs)
-        "com.sohu.inputmethod.sogou",
-        "com.sohu.inputmethod.sogou.xiaomi",
-        "com.sohu.inputmethod.sogou.oppo",
-        "com.sohu.inputmethod.sogou.vivo",
-        "com.baidu.input",
-        "com.baidu.input_mi",
-        "com.baidu.input_huawei",
-        "com.baidu.input_oppo",
-        "com.baidu.input_vivo",
-        "com.iflytek.inputmethod",
-        "com.iflytek.inputmethod.miui",
-        "com.huawei.ohos.inputmethod",
-        "com.hihonor.inputmethod",
-        "com.samsung.android.honeyboard",
-        "com.meizu.flyme.input",
-        "com.tencent.wetype",
-        "com.tencent.qqpinyin",
-        "com.google.android.inputmethod.latin",
         // Major Banking & Payment Apps
         "com.icbc",
         "com.chinamworld.main",
@@ -97,11 +109,12 @@ object BuiltinRules {
     )
 
     private val SPLASH_TEXT_PATTERNS = listOf(
-        Regex("^跳过$"),
+        Regex("^跳\\s*过$"),
+        Regex("^跳\\s*過$"),
         Regex("^跳过广告$"),
         Regex("^点击跳过$"),
         Regex("^跳过\\s*[|｜·]?\\s*\\d{1,2}\\s*[sS秒]?$"),
-        Regex("^\\d{1,2}\\s*[sS秒]?\\s*[|｜·]?\\s*跳过(广告)?$"),
+        Regex("^\\d{1,2}\\s*[sS秒]?\\s*[|｜·]?\\s*跳\\s*过(广告)?$"),
         Regex("^跳过\\s*\\(\\s*\\d{1,2}\\s*[sS秒]?\\s*\\)$"),
         Regex("^\\(\\s*\\d{1,2}\\s*[sS秒]?\\s*\\)\\s*跳过$"),
         Regex("^(?i)skip(\\s*ad)?(\\s*\\d{1,2}s?)?$"),
@@ -112,66 +125,101 @@ object BuiltinRules {
         "skip_btn",
         "btn_skip",
         "tv_skip",
+        "iv_skip",
+        "toskip",
+        "to_skip",
         "splash_skip",
         "ad_skip",
         "skip_view",
+        "skip_layout",
         "tt_splash_skip_btn",
         "ksad_splash_skip",
         "gdt_splash_skip",
     )
 
+    private val SPLASH_ID_FORBIDDEN_SUBSTRINGS = listOf(
+        "video",
+        "head",
+        "tail",
+        "intro",
+        "guide",
+        "login",
+    )
+
+    /**
+     * Screen-level non-splash exclusion signals (modeled on real-world anti-false-click rules):
+     * if any of these appear visibly on screen, the page is an ordinary app screen (onboarding,
+     * login, settings, checkout, video player), NOT a splash ad.
+     */
+    private val SPLASH_SCREEN_EXCLUDE_CONTAINS = listOf(
+        "阅读并同意",
+        "跳过片头",
+        "跳过片尾",
+        "跳过空白",
+        "历史记录",
+        "购物车",
+        "确认订单",
+        "选择偏好",
+        "选择兴趣",
+        "选择喜好",
+        "获取验证码",
+    )
+
+    private val SPLASH_SCREEN_EXCLUDE_EXACT = setOf(
+        "Submit",
+        "NEXT",
+        "书签",
+        "覆盖",
+        "选好了",
+        "下一步",
+        "设置",
+    )
+
+    private val SPLASH_NODE_FORBIDDEN_LABELS = setOf(
+        "帮助",
+        "取消",
+        "退出",
+        "返回",
+    )
+
+    /**
+     * Strictly ad-specific resource IDs ONLY.
+     * Deliberately excludes generic UI IDs ("popup_close", "banner_close", "iv_close") globally
+     * so non-ad pages, WebViews, SKU drawers, and bottom sheets are NEVER closed by mistake.
+     */
     private val HIGH_CONFIDENCE_POPUP_CLOSE_IDS = listOf(
         "ad_close",
         "close_ad",
         "iv_ad_close",
+        "iv_close_ad",
         "btn_ad_close",
-        "popup_close",
+        "btn_close_ad",
         "dialog_ad_close",
         "splash_close",
         "interstitial_close",
         "tt_titlebar_close",
+        "tt_insert_dislike_icon_img",
         "ksad_ad_close",
-        "banner_close",
+        "ksad_interstitial_close",
+        "gdt_ad_close",
+        "bd_ad_close",
     )
 
+    /**
+     * Strictly ad-specific accessibility descriptions/labels ONLY.
+     * Never guesses on generic "关闭" / "close" globally.
+     */
     private val HIGH_CONFIDENCE_POPUP_CLOSE_DESCS = setOf(
         "关闭广告",
-        "关闭弹窗",
         "关闭推广",
-        "关闭浮窗",
-        "关闭悬浮窗",
+        "关闭插屏广告",
+        "关闭开屏广告",
         "close ad",
         "dismiss ad",
     )
 
-    private val GENERIC_CLOSE_LABELS = setOf(
-        "关闭",
-        "close",
-        "dismiss",
-    )
-
     /**
-     * Focused modal/promo popup signals. Deliberately omits generic feed words like "广告"/"推广"/"去看看"
-     * alone so normal scrollable feeds don't trigger repeated clicks on inline feedback 'x' buttons.
-     */
-    private val MODAL_PROMO_CONTEXT_SIGNALS = listOf(
-        "限时优惠",
-        "会员特惠",
-        "领红包",
-        "立即领取",
-        "立即开通",
-        "专属福利",
-        "新人专享",
-        "恭喜获得",
-        "签到领",
-        "免费试用",
-        "关闭广告",
-        "关闭弹窗",
-    )
-
-    /**
-     * If an ad-feedback menu is already open (from clicking an inline feed ad 'x'), do NOT
-     * keep clicking generic close icons inside it.
+     * If an ad-feedback menu is already open, do NOT click inside it.
      */
     private val AD_FEEDBACK_MENU_SIGNALS = listOf(
         "为什么看到此广告",
@@ -259,37 +307,51 @@ object BuiltinRules {
         window: WindowSnapshot,
         nodeIndex: Map<Int, UiNodeSnapshot>,
     ): ResolvedClickTarget? {
+        if (isExcludedNonSplashScreen(window)) return null
+
         for (node in window.nodes) {
             if (!node.visibleToUser || !node.enabled || node.editable) continue
-            if (!isCompactControl(node, window, maxWidthRatio = 0.50f, maxHeightRatio = 0.18f)) continue
+            if (!isCompactControl(node, window, maxWidthRatio = 0.48f, maxHeightRatio = 0.16f)) continue
+
+            val textTrim = node.text?.trim().orEmpty()
+            val descTrim = node.contentDescription?.trim().orEmpty()
+            if (textTrim in SPLASH_NODE_FORBIDDEN_LABELS || descTrim in SPLASH_NODE_FORBIDDEN_LABELS) continue
 
             val candidates = listOfNotNull(
-                node.text?.trim()?.takeIf { it.isNotEmpty() },
-                node.contentDescription?.trim()?.takeIf { it.isNotEmpty() },
+                textTrim.takeIf { it.isNotEmpty() },
+                descTrim.takeIf { it.isNotEmpty() },
             )
             for (label in candidates) {
-                if (label.length <= 12 && SPLASH_TEXT_PATTERNS.any { it.matches(label) }) {
+                if (label.length <= 12 &&
+                    !label.contains("视频") &&
+                    !label.contains("片头") &&
+                    !label.contains("片尾") &&
+                    SPLASH_TEXT_PATTERNS.any { it.matches(label) }
+                ) {
                     return buildCompactClickTarget(
                         node = node,
                         label = label,
                         window = window,
                         nodeIndex = nodeIndex,
-                        maxWidthRatio = 0.52f,
-                        maxHeightRatio = 0.20f,
+                        maxWidthRatio = 0.50f,
+                        maxHeightRatio = 0.18f,
                     )
                 }
             }
 
             val resName = extractResourceEntry(node.viewIdResourceName)
-            if (resName != null && SPLASH_ID_HINTS.any { resName.contains(it, ignoreCase = true) }) {
-                val label = node.text?.trim()?.takeIf { it.isNotEmpty() } ?: "#$resName"
+            if (resName != null &&
+                SPLASH_ID_FORBIDDEN_SUBSTRINGS.none { resName.contains(it, ignoreCase = true) } &&
+                SPLASH_ID_HINTS.any { resName.contains(it, ignoreCase = true) }
+            ) {
+                val label = textTrim.ifEmpty { "#$resName" }
                 return buildCompactClickTarget(
                     node = node,
                     label = label,
                     window = window,
                     nodeIndex = nodeIndex,
-                    maxWidthRatio = 0.52f,
-                    maxHeightRatio = 0.20f,
+                    maxWidthRatio = 0.50f,
+                    maxHeightRatio = 0.18f,
                 )
             }
         }
@@ -301,9 +363,6 @@ object BuiltinRules {
         nodeIndex: Map<Int, UiNodeSnapshot>,
     ): ResolvedClickTarget? {
         if (windowContainsAnySignal(window, AD_FEEDBACK_MENU_SIGNALS)) return null
-
-        val isLikelyModal = looksLikeModalPopup(window)
-        val hasModalPromoContext = isLikelyModal && windowContainsAnySignal(window, MODAL_PROMO_CONTEXT_SIGNALS)
 
         for (node in window.nodes) {
             if (!node.visibleToUser || !node.enabled || node.editable) continue
@@ -330,17 +389,6 @@ object BuiltinRules {
             if (normalizedDesc in HIGH_CONFIDENCE_POPUP_CLOSE_DESCS ||
                 normalizedText in HIGH_CONFIDENCE_POPUP_CLOSE_DESCS
             ) {
-                return buildCompactClickTarget(
-                    node = node,
-                    label = desc.ifEmpty { text },
-                    window = window,
-                    nodeIndex = nodeIndex,
-                    maxWidthRatio = 0.28f,
-                    maxHeightRatio = 0.16f,
-                )
-            }
-
-            if (hasModalPromoContext && (normalizedDesc in GENERIC_CLOSE_LABELS || normalizedText in GENERIC_CLOSE_LABELS)) {
                 return buildCompactClickTarget(
                     node = node,
                     label = desc.ifEmpty { text },
@@ -383,14 +431,19 @@ object BuiltinRules {
         return null
     }
 
-    /**
-     * Builds a safe click target:
-     * - If the node itself or a COMPACT ancestor (within maxWidthRatio x maxHeightRatio) is clickable,
-     *   returns that compact clickable node (never climbing into a full-screen ad container!).
-     * - If only an oversized ancestor or no ancestor is clickable, falls back to dispatching a clean
-     *   gesture tap directly on the matched button's own bounds (preferGesture = true).
-     */
-    private fun buildCompactClickTarget(
+    internal fun isExcludedNonSplashScreen(window: WindowSnapshot): Boolean {
+        for (node in window.nodes) {
+            if (!node.visibleToUser) continue
+            val t = node.text?.trim().orEmpty()
+            if (t.isNotEmpty()) {
+                if (t in SPLASH_SCREEN_EXCLUDE_EXACT) return true
+                if (SPLASH_SCREEN_EXCLUDE_CONTAINS.any { t.contains(it, ignoreCase = true) }) return true
+            }
+        }
+        return false
+    }
+
+    internal fun buildCompactClickTarget(
         node: UiNodeSnapshot,
         label: String,
         window: WindowSnapshot,
@@ -410,27 +463,6 @@ object BuiltinRules {
         } else {
             ResolvedClickTarget(node = node, label = label, preferGesture = true)
         }
-    }
-
-    /**
-     * Distinguishes true modal/dialog popups from dense scrollable home feeds so generic
-     * "关闭" buttons on feed banners don't repeatedly open feedback menus.
-     */
-    internal fun looksLikeModalPopup(window: WindowSnapshot): Boolean {
-        val act = window.activityClassName.orEmpty().lowercase()
-        if (act.contains("dialog") || act.contains("popup") || act.contains("modal") || act.contains("adactivity")) {
-            return true
-        }
-        val hasScrollFeed = window.nodes.any { node ->
-            val cls = node.className.orEmpty()
-            cls.contains("RecyclerView", ignoreCase = true) ||
-                cls.contains("ListView", ignoreCase = true) ||
-                cls.contains("ViewPager", ignoreCase = true)
-        }
-        if (hasScrollFeed && window.nodes.size > 35) {
-            return false
-        }
-        return window.nodes.size <= 55
     }
 
     internal fun windowContainsAnySignal(window: WindowSnapshot, signals: List<String>): Boolean {
@@ -496,7 +528,7 @@ object BuiltinRules {
         return node.bounds.width <= w * maxWidthRatio && node.bounds.height <= h * maxHeightRatio
     }
 
-    private fun isTopLeftNavZone(node: UiNodeSnapshot, window: WindowSnapshot): Boolean {
+    internal fun isTopLeftNavZone(node: UiNodeSnapshot, window: WindowSnapshot): Boolean {
         val w = window.screenWidth.coerceAtLeast(1)
         val h = window.screenHeight.coerceAtLeast(1)
         return node.bounds.centerX < w * 0.16f && node.bounds.centerY < h * 0.12f
