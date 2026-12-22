@@ -59,7 +59,7 @@ class PopupRuleEngine(
                 window = window,
                 settings = settings,
                 nowMs = nowMs,
-                maxTriggersPerSession = 3,
+                maxTriggersPerSession = rule.maxTriggersPerSession.coerceIn(1, 5),
             )
             if (gated != null) return gated
         }
@@ -159,6 +159,7 @@ class PopupRuleEngine(
         usedGesture: Boolean = when (val a = decision.action) {
             is MatchAction.ClickNode -> a.preferGesture
             is MatchAction.TapCoordinate -> true
+            is MatchAction.GlobalBack -> true
         },
     ) {
         cooldownTracker.recordTriggered(
@@ -199,6 +200,7 @@ class PopupRuleEngine(
                 val upgradedAction = when (val a = candidate.action) {
                     is MatchAction.ClickNode -> a.copy(preferGesture = true)
                     is MatchAction.TapCoordinate -> a
+                    is MatchAction.GlobalBack -> a
                 }
                 candidate.copy(action = upgradedAction, isRetryEscalation = true)
             }
@@ -214,7 +216,10 @@ class PopupRuleEngine(
     }
 
     private fun matchesScope(rule: CustomRule, window: WindowSnapshot): Boolean {
-        val pkgMatch = rule.packageName == "*" || rule.packageName.equals(window.packageName, ignoreCase = false)
+        val pkgHash = window.packageName.hashCode().toString()
+        val pkgMatch = rule.packageName == "*" ||
+            rule.packageName.equals(window.packageName, ignoreCase = false) ||
+            rule.packageName == pkgHash
         if (!pkgMatch) return false
         val actKw = rule.activityKeyword?.trim().orEmpty()
         if (actKw.isNotEmpty()) {
@@ -314,6 +319,68 @@ class PopupRuleEngine(
                         delayMs = rule.delayMs.coerceIn(0L, 5_000L),
                     ),
                     targetFingerprint = "pt@${qx}x${qy}",
+                )
+            }
+
+            CustomMatchMode.CONDITION_ACTION -> {
+                val cond = rule.conditionExpr?.trim().orEmpty()
+                val act = rule.actionExpr?.trim().orEmpty()
+                if (cond.isEmpty() || act.isEmpty()) return null
+                if (!LiTiaotiaoPatternMatcher.matchesConditionInWindow(cond, window)) return null
+
+                if (LiTiaotiaoPatternMatcher.isGlobalBackAction(act)) {
+                    return MatchDecision(
+                        ruleId = "custom:${rule.id}",
+                        ruleName = rule.name,
+                        source = MatchSource.CUSTOM,
+                        packageName = window.packageName,
+                        matchedLabel = "$cond → 返回键",
+                        cooldownMs = rule.cooldownMs.coerceAtLeast(2_500L),
+                        action = MatchAction.GlobalBack(delayMs = rule.delayMs.coerceIn(0L, 5_000L)),
+                        targetFingerprint = "back@${cond.take(16)}",
+                    )
+                }
+
+                val bounds = LiTiaotiaoPatternMatcher.parseBounds(act)
+                if (bounds != null) {
+                    val qx = (bounds.centerX / 36f).toInt()
+                    val qy = (bounds.centerY / 36f).toInt()
+                    return MatchDecision(
+                        ruleId = "custom:${rule.id}",
+                        ruleName = rule.name,
+                        source = MatchSource.CUSTOM,
+                        packageName = window.packageName,
+                        matchedLabel = "$cond → 坐标",
+                        cooldownMs = rule.cooldownMs.coerceAtLeast(2_500L),
+                        action = MatchAction.TapCoordinate(
+                            x = bounds.centerX,
+                            y = bounds.centerY,
+                            delayMs = rule.delayMs.coerceIn(0L, 5_000L),
+                        ),
+                        targetFingerprint = "b@${qx}x${qy}",
+                    )
+                }
+
+                val targetNode = LiTiaotiaoPatternMatcher.findActionNode(act, window) ?: return null
+                val compactClickable = BuiltinRules.resolveCompactClickableTarget(targetNode, nodeIndex, window)
+                val target = compactClickable ?: targetNode
+                val label = targetNode.text?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: targetNode.contentDescription?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: act
+                MatchDecision(
+                    ruleId = "custom:${rule.id}",
+                    ruleName = rule.name,
+                    source = MatchSource.CUSTOM,
+                    packageName = window.packageName,
+                    matchedLabel = label,
+                    cooldownMs = rule.cooldownMs.coerceAtLeast(2_500L),
+                    action = MatchAction.ClickNode(
+                        nodeId = target.nodeId,
+                        fallbackX = target.bounds.centerX,
+                        fallbackY = target.bounds.centerY,
+                        preferGesture = rule.preferGesture || compactClickable == null,
+                    ),
+                    targetFingerprint = buildFingerprint(target),
                 )
             }
         }

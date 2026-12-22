@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.fuzzylogic112.clearpop.core.model.CustomMatchMode
 import io.github.fuzzylogic112.clearpop.core.model.CustomRule
 import io.github.fuzzylogic112.clearpop.core.model.HitLogEntry
@@ -29,6 +31,10 @@ data class CustomRuleEntity(
     val requiredContextJoined: String,
     val xRatio: Float?,
     val yRatio: Float?,
+    val conditionExpr: String? = null,
+    val actionExpr: String? = null,
+    val preferGesture: Boolean = false,
+    val maxTriggersPerSession: Int = 2,
     val delayMs: Long,
     val cooldownMs: Long,
     val enabled: Boolean,
@@ -49,6 +55,10 @@ data class CustomRuleEntity(
             .filter { it.isNotEmpty() },
         xRatio = xRatio,
         yRatio = yRatio,
+        conditionExpr = conditionExpr,
+        actionExpr = actionExpr,
+        preferGesture = preferGesture,
+        maxTriggersPerSession = maxTriggersPerSession,
         delayMs = delayMs,
         cooldownMs = cooldownMs,
         enabled = enabled,
@@ -68,6 +78,10 @@ data class CustomRuleEntity(
             requiredContextJoined = rule.requiredContextKeywords.joinToString("\n"),
             xRatio = rule.xRatio,
             yRatio = rule.yRatio,
+            conditionExpr = rule.conditionExpr,
+            actionExpr = rule.actionExpr,
+            preferGesture = rule.preferGesture,
+            maxTriggersPerSession = rule.maxTriggersPerSession,
             delayMs = rule.delayMs,
             cooldownMs = rule.cooldownMs,
             enabled = rule.enabled,
@@ -159,7 +173,7 @@ interface HitLogDao {
 
 @Database(
     entities = [CustomRuleEntity::class, HitLogEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class ClearPopDatabase : RoomDatabase() {
@@ -167,6 +181,15 @@ abstract class ClearPopDatabase : RoomDatabase() {
     abstract fun hitLogDao(): HitLogDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE custom_rules ADD COLUMN conditionExpr TEXT")
+                db.execSQL("ALTER TABLE custom_rules ADD COLUMN actionExpr TEXT")
+                db.execSQL("ALTER TABLE custom_rules ADD COLUMN preferGesture INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE custom_rules ADD COLUMN maxTriggersPerSession INTEGER NOT NULL DEFAULT 2")
+            }
+        }
+
         @Volatile
         private var instance: ClearPopDatabase? = null
 
@@ -176,7 +199,11 @@ abstract class ClearPopDatabase : RoomDatabase() {
                     context.applicationContext,
                     ClearPopDatabase::class.java,
                     "clearpop.db",
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { instance = it }
             }
         }
     }

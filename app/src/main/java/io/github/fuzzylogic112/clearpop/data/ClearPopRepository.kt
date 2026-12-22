@@ -2,6 +2,8 @@ package io.github.fuzzylogic112.clearpop.data
 
 import android.content.Context
 import io.github.fuzzylogic112.clearpop.core.backup.BackupParseResult
+import io.github.fuzzylogic112.clearpop.core.backup.LiTiaotiaoImportResult
+import io.github.fuzzylogic112.clearpop.core.backup.LiTiaotiaoRuleImporter
 import io.github.fuzzylogic112.clearpop.core.backup.RuleJsonCodec
 import io.github.fuzzylogic112.clearpop.core.model.BuiltinStrategy
 import io.github.fuzzylogic112.clearpop.core.model.CustomRule
@@ -71,7 +73,19 @@ class ClearPopRepository(context: Context) {
     suspend fun setCooldownMs(cooldownMs: Long) = settingsRepo.setCooldownMs(cooldownMs)
     suspend fun setFloatingPickerEnabled(enabled: Boolean) =
         settingsRepo.setFloatingPickerEnabled(enabled)
+    suspend fun setShowSkipToast(enabled: Boolean) =
+        settingsRepo.setShowSkipToast(enabled)
     suspend fun setThemePreset(preset: ThemePresetId) = settingsRepo.setThemePreset(preset)
+
+    suspend fun importLiTiaotiaoJson(rawText: String, defaultPackageName: String = "*"): LiTiaotiaoImportResult {
+        val result = LiTiaotiaoRuleImporter.importFromJson(rawText, defaultPackageName)
+        if (result is LiTiaotiaoImportResult.Success) {
+            val existing = customRulesFlow.first()
+            val merged = RuleJsonCodec.mergeRules(existing, result.rules)
+            ruleDao.upsertAll(merged.map { CustomRuleEntity.fromDomain(it) })
+        }
+        return result
+    }
 
     suspend fun exportBackupJson(): String {
         val rules = customRulesFlow.first()

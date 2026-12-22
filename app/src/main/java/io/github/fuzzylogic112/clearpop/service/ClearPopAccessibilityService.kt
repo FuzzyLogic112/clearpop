@@ -234,6 +234,19 @@ class ClearPopAccessibilityService : AccessibilityService() {
                 }
                 "坐标点击"
             }
+
+            is MatchAction.GlobalBack -> {
+                usedGesture = true
+                if (action.delayMs > 0L) {
+                    mainHandler.postDelayed(
+                        { runCatching { performGlobalAction(GLOBAL_ACTION_BACK) } },
+                        action.delayMs,
+                    )
+                } else {
+                    mainHandler.post { runCatching { performGlobalAction(GLOBAL_ACTION_BACK) } }
+                }
+                "返回键关闭"
+            }
         }
 
         quietUntilMs = nowMs + POST_ACTION_QUIET_MS
@@ -259,6 +272,16 @@ class ClearPopAccessibilityService : AccessibilityService() {
 
         // Never duplicate logs when performing a clean 2nd-stage gesture escalation
         if (decision.isRetryEscalation) return
+
+        if (settings.showSkipToast) {
+            mainHandler.post {
+                Toast.makeText(
+                    applicationContext,
+                    "静屏 · 已拦截 ${decision.ruleName}",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
 
         val appLabel = resolveAppLabel(this, decision.packageName)
         val repo = (application as ClearPopApp).repository

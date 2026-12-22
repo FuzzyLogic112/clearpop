@@ -21,6 +21,9 @@ object FastQueryPlanner {
         "tt_splash_skip_btn",
         "tt_titlebar_close",
         "tt_insert_dislike_icon_img",
+        "csj_btn_close",
+        "topon_btn_close",
+        "sig_ad_close",
         "ksad_splash_skip",
         "ksad_ad_close",
         "ksad_interstitial_close",
@@ -56,11 +59,12 @@ object FastQueryPlanner {
         val textQueries = LinkedHashSet<String>()
         val inSplashWindow = elapsedInSessionMs <= PopupRuleEngine.SPLASH_MATCH_WINDOW_MS
 
-        // 1. User custom rules scoped to this package (or wildcard)
+        // 1. User custom rules scoped to this package (plain name, hashCode, or wildcard '*')
+        val pkgHash = packageName.hashCode().toString()
         var hasCustomForPackage = false
         for (rule in customRules) {
             if (!rule.enabled) continue
-            if (rule.packageName != "*" && rule.packageName != packageName) continue
+            if (rule.packageName != "*" && rule.packageName != packageName && rule.packageName != pkgHash) continue
             hasCustomForPackage = true
             when (rule.matchMode) {
                 CustomMatchMode.VIEW_ID -> {
@@ -74,6 +78,14 @@ object FastQueryPlanner {
                     if (kw.isNotEmpty()) textQueries.add(kw)
                 }
                 CustomMatchMode.RELATIVE_POINT -> Unit
+                CustomMatchMode.CONDITION_ACTION -> {
+                    val (cIds, cTexts) = LiTiaotiaoPatternMatcher.extractFastQueryHints(rule.conditionExpr, packageName)
+                    val (aIds, aTexts) = LiTiaotiaoPatternMatcher.extractFastQueryHints(rule.actionExpr, packageName)
+                    viewIds.addAll(cIds)
+                    viewIds.addAll(aIds)
+                    textQueries.addAll(cTexts)
+                    textQueries.addAll(aTexts)
+                }
             }
         }
 

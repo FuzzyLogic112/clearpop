@@ -109,6 +109,11 @@ object RuleJsonCodec {
                     return "相对坐标比例必须在 0.0 至 1.0 之间"
                 }
             }
+            CustomMatchMode.CONDITION_ACTION -> {
+                if (rule.conditionExpr.isNullOrBlank() || rule.actionExpr.isNullOrBlank()) {
+                    return "条件→动作模式必须同时填写触发条件与执行动作"
+                }
+            }
         }
         return null
     }

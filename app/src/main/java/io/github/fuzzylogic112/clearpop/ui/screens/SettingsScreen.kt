@@ -39,6 +39,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,6 +74,7 @@ fun SettingsScreen(
     adbGrantCommand: String,
     onCopyAdbCommand: () -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onToggleShowSkipToast: (Boolean) -> Unit,
     onSelectTheme: (ThemePresetId) -> Unit,
     onAddWhitelist: (String) -> Unit,
     onRemoveWhitelist: (String) -> Unit,
@@ -154,6 +157,41 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // LiTiaotiao-style Skip Feedback Toast Toggle
+        item {
+            FrostCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "跳过广告底部轻提示（李跳跳同款）",
+                            color = p.inkPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "开启后，每次成功跳过开屏或关闭广告弹窗会在屏幕底部短暂提示命中的规则名，方便感知与核查。",
+                            color = p.inkMuted,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                    Switch(
+                        checked = state.settings.showSkipToast,
+                        onCheckedChange = onToggleShowSkipToast,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = p.onAccent,
+                            checkedTrackColor = p.accent,
+                        ),
+                    )
                 }
             }
         }

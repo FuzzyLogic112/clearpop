@@ -30,6 +30,7 @@ enum class CustomMatchMode(val label: String) {
     VIEW_ID("精确控件 ID"),
     KEYWORD("关键词 / 描述"),
     RELATIVE_POINT("屏幕比例坐标"),
+    CONDITION_ACTION("条件→动作(李跳跳兼容)"),
 }
 
 @Serializable
@@ -100,6 +101,10 @@ data class CustomRule(
     val requiredContextKeywords: List<String> = emptyList(),
     val xRatio: Float? = null,
     val yRatio: Float? = null,
+    val conditionExpr: String? = null,
+    val actionExpr: String? = null,
+    val preferGesture: Boolean = false,
+    val maxTriggersPerSession: Int = 2,
     val delayMs: Long = 0L,
     val cooldownMs: Long = 1500L,
     val enabled: Boolean = true,
@@ -114,6 +119,7 @@ data class EngineSettings(
     val cooldownMs: Long = 1200L,
     val maxClicksPerWindow: Int = 3,
     val floatingPickerEnabled: Boolean = false,
+    val showSkipToast: Boolean = false,
     val themePreset: ThemePresetId = ThemePresetId.APPLE_FROST,
 ) {
     fun isPausedAt(nowMs: Long): Boolean = pausedUntilMs > nowMs
@@ -131,6 +137,10 @@ sealed interface MatchAction {
         val x: Float,
         val y: Float,
         val delayMs: Long,
+    ) : MatchAction
+
+    data class GlobalBack(
+        val delayMs: Long = 0L,
     ) : MatchAction
 }
 

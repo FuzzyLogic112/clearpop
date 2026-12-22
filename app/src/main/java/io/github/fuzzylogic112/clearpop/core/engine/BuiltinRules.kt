@@ -224,6 +224,9 @@ object BuiltinRules {
         "interstitial_close",
         "tt_titlebar_close",
         "tt_insert_dislike_icon_img",
+        "csj_btn_close",
+        "topon_btn_close",
+        "sig_ad_close",
         "ksad_ad_close",
         "ksad_interstitial_close",
         "gdt_ad_close",
@@ -268,6 +271,10 @@ object BuiltinRules {
         "为我们评分",
         "赏个好评",
         "喜欢我们吗",
+        "给您发送通知",
+        "开启消息通知",
+        "打开消息通知",
+        "可领奖励",
     )
 
     private val UPDATE_RATING_DISMISS_LABELS = setOf(
@@ -285,6 +292,11 @@ object BuiltinRules {
         "不了，谢谢",
         "不了,谢谢",
         "残忍跳过",
+        "稍后更新",
+        "不接收",
+        "暂不开启",
+        "坚持退出",
+        "放弃奖励",
     )
 
     private val TEEN_CONTEXT_SIGNALS = listOf(

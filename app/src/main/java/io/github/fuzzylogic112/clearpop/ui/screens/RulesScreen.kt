@@ -2,6 +2,8 @@ package io.github.fuzzylogic112.clearpop.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -25,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -51,17 +55,20 @@ import io.github.fuzzylogic112.clearpop.ui.components.FrostPill
 import io.github.fuzzylogic112.clearpop.ui.theme.LocalClearPopPalette
 import java.util.UUID
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RulesScreen(
     state: ClearPopUiState,
     onToggleBuiltin: (BuiltinStrategy, Boolean) -> Unit,
     onSaveCustomRule: (CustomRule) -> Unit,
+    onImportLiTiaotiaoJson: (String, String) -> Unit,
     onToggleCustomRule: (String, Boolean) -> Unit,
     onDeleteCustomRule: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalClearPopPalette.current
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showImportLttDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -124,11 +131,26 @@ fun RulesScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "已内置精确规则：${AppSpecificRules.SUPPORTED_APPS.joinToString(" · ")}，以及穿山甲 / 优量汇 / 快手 / 百青藤开屏与插屏 ID。所有规则均限定页面与启动窗口，绝不误关正常页面。",
+                    text = "已内置精确规则：${AppSpecificRules.SUPPORTED_APPS.joinToString(" · ")}，以及穿山甲 / 优量汇 / 快手 / TopOn / Sigmob 广告 SDK。兼容李跳跳自定义 JSON 规则（支持 = / + / - / & 表达式、GLOBAL_ACTION_BACK 与包名 hashCode）。",
                     color = p.inkMuted,
                     fontSize = 11.5.sp,
                     lineHeight = 16.5.sp,
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showImportLttDialog = true },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        tint = p.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("粘贴导入李跳跳格式规则 JSON", color = p.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                }
             }
         }
 
@@ -253,6 +275,8 @@ fun RulesScreen(
                                 CustomMatchMode.KEYWORD -> "关键词: ${rule.keyword.orEmpty()} (≤${rule.maxTextLength}字)"
                                 CustomMatchMode.RELATIVE_POINT ->
                                     "坐标: (${((rule.xRatio ?: 0f) * 100).toInt()}%, ${((rule.yRatio ?: 0f) * 100).toInt()}%)"
+                                CustomMatchMode.CONDITION_ACTION ->
+                                    "条件: ${rule.conditionExpr.orEmpty()} → 动作: ${rule.actionExpr.orEmpty()}"
                             }
                             Text(text = detail, color = p.inkMuted, fontSize = 11.5.sp)
                         }
@@ -288,8 +312,76 @@ fun RulesScreen(
             },
         )
     }
+
+    if (showImportLttDialog) {
+        ImportLiTiaotiaoDialog(
+            onDismiss = { showImportLttDialog = false },
+            onConfirm = { rawJson, defaultPkg ->
+                onImportLiTiaotiaoJson(rawJson, defaultPkg)
+                showImportLttDialog = false
+            },
+        )
+    }
 }
 
+@Composable
+private fun ImportLiTiaotiaoDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    val p = LocalClearPopPalette.current
+    var rawJson by remember { mutableStateOf("") }
+    var defaultPkg by remember { mutableStateOf("*") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("导入李跳跳格式规则 JSON", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "支持直接粘贴社区常见的李跳跳规则 JSON 数组（含 hashCode 包名、popup_rules、= / + / - / & 表达式、坐标与 GLOBAL_ACTION_BACK），纯本地解析零联网。",
+                    color = p.inkMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                )
+                OutlinedTextField(
+                    value = rawJson,
+                    onValueChange = { rawJson = it },
+                    label = { Text("粘贴李跳跳 JSON 规则") },
+                    placeholder = { Text("例如：[{\"com.tmall.campus.and\":{\"popup_rules\":[{\"id\":\"获取通知权限\",\"action\":\"再想想\"}]}}]", fontSize = 11.sp) },
+                    minLines = 4,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = defaultPkg,
+                    onValueChange = { defaultPkg = it },
+                    label = { Text("可选：单条简写规则默认包名（* 表示全局）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(rawJson, defaultPkg.trim().ifEmpty { "*" }) },
+                enabled = rawJson.isNotBlank(),
+            ) {
+                Text("解析并导入")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateRuleDialog(
     onDismiss: () -> Unit,
@@ -301,6 +393,8 @@ private fun CreateRuleDialog(
     var matchMode by remember { mutableStateOf(CustomMatchMode.KEYWORD) }
     var viewId by remember { mutableStateOf("") }
     var keyword by remember { mutableStateOf("") }
+    var conditionExpr by remember { mutableStateOf("") }
+    var actionExpr by remember { mutableStateOf("") }
     var contextKw by remember { mutableStateOf("") }
     var xPctStr by remember { mutableStateOf("90") }
     var yPctStr by remember { mutableStateOf("8") }
@@ -330,7 +424,10 @@ private fun CreateRuleDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     CustomMatchMode.entries.forEach { mode ->
                         FilterChip(
                             selected = matchMode == mode,
@@ -381,6 +478,25 @@ private fun CreateRuleDialog(
                             )
                         }
                     }
+
+                    CustomMatchMode.CONDITION_ACTION -> {
+                        OutlinedTextField(
+                            value = conditionExpr,
+                            onValueChange = { conditionExpr = it; errorMsg = null },
+                            label = { Text("触发条件 id（支持 =精确 +前缀 -后缀 &与）") },
+                            placeholder = { Text("如：发现新版本 或 及时获取&消息") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = actionExpr,
+                            onValueChange = { actionExpr = it; errorMsg = null },
+                            label = { Text("执行动作 action（文字/ID/GLOBAL_ACTION_BACK）") },
+                            placeholder = { Text("如：以后再说 或 GLOBAL_ACTION_BACK") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 OutlinedTextField(
@@ -409,6 +525,8 @@ private fun CreateRuleDialog(
                         matchMode = matchMode,
                         viewId = if (matchMode == CustomMatchMode.VIEW_ID) viewId.trim() else null,
                         keyword = if (matchMode == CustomMatchMode.KEYWORD) keyword.trim() else null,
+                        conditionExpr = if (matchMode == CustomMatchMode.CONDITION_ACTION) conditionExpr.trim() else null,
+                        actionExpr = if (matchMode == CustomMatchMode.CONDITION_ACTION) actionExpr.trim() else null,
                         requiredContextKeywords = contextKw
                             .split(',', '，')
                             .map { it.trim() }

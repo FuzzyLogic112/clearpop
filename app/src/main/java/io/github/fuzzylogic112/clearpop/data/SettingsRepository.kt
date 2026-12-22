@@ -31,6 +31,7 @@ class SettingsRepository(context: Context) {
         val COOLDOWN_MS = longPreferencesKey("cooldown_ms")
         val MAX_CLICKS_PER_WINDOW = intPreferencesKey("max_clicks_per_window")
         val FLOATING_PICKER_ENABLED = booleanPreferencesKey("floating_picker_enabled")
+        val SHOW_SKIP_TOAST = booleanPreferencesKey("show_skip_toast")
         val THEME_PRESET = stringPreferencesKey("theme_preset")
     }
 
@@ -56,6 +57,7 @@ class SettingsRepository(context: Context) {
             cooldownMs = (prefs[Keys.COOLDOWN_MS] ?: 1200L).coerceIn(300L, 10_000L),
             maxClicksPerWindow = (prefs[Keys.MAX_CLICKS_PER_WINDOW] ?: 3).coerceIn(1, 10),
             floatingPickerEnabled = prefs[Keys.FLOATING_PICKER_ENABLED] ?: false,
+            showSkipToast = prefs[Keys.SHOW_SKIP_TOAST] ?: false,
             themePreset = preset,
         )
     }
@@ -111,6 +113,10 @@ class SettingsRepository(context: Context) {
 
     suspend fun setFloatingPickerEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.FLOATING_PICKER_ENABLED] = enabled }
+    }
+
+    suspend fun setShowSkipToast(enabled: Boolean) {
+        dataStore.edit { it[Keys.SHOW_SKIP_TOAST] = enabled }
     }
 
     suspend fun setThemePreset(preset: ThemePresetId) {

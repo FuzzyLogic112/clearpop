@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.fuzzylogic112.clearpop.core.backup.BackupParseResult
+import io.github.fuzzylogic112.clearpop.core.backup.LiTiaotiaoImportResult
 import io.github.fuzzylogic112.clearpop.service.AccessibilityActivator
 import io.github.fuzzylogic112.clearpop.ui.components.IceMistBackdrop
 import io.github.fuzzylogic112.clearpop.ui.screens.LogsScreen
@@ -230,6 +231,17 @@ fun ClearPopRoot(
                                 vm.saveCustomRule(rule)
                                 scope.launch { snackbarHostState.showSnackbar("已保存规则「${rule.name}」") }
                             },
+                            onImportLiTiaotiaoJson = { rawJson, defaultPkg ->
+                                scope.launch {
+                                    when (val res = vm.importLiTiaotiaoJson(rawJson, defaultPkg)) {
+                                        is LiTiaotiaoImportResult.Success -> snackbarHostState.showSnackbar(
+                                            "成功导入 ${res.rules.size} 条李跳跳兼容规则" +
+                                                if (res.skippedCount > 0) "（跳过 ${res.skippedCount} 条空/占位项）" else "",
+                                        )
+                                        is LiTiaotiaoImportResult.Invalid -> snackbarHostState.showSnackbar(res.reason)
+                                    }
+                                }
+                            },
                             onToggleCustomRule = vm::setCustomRuleEnabled,
                             onDeleteCustomRule = { id ->
                                 vm.deleteCustomRule(id)
@@ -270,6 +282,7 @@ fun ClearPopRoot(
                                     )
                                 }
                             },
+                            onToggleShowSkipToast = vm::setShowSkipToast,
                             onSelectTheme = vm::setThemePreset,
                             onAddWhitelist = { pkg ->
                                 vm.addWhitelistedPackage(pkg)

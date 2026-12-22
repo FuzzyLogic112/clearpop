@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.fuzzylogic112.clearpop.ClearPopApp
 import io.github.fuzzylogic112.clearpop.core.backup.BackupParseResult
+import io.github.fuzzylogic112.clearpop.core.backup.LiTiaotiaoImportResult
 import io.github.fuzzylogic112.clearpop.core.model.BuiltinStrategy
 import io.github.fuzzylogic112.clearpop.core.model.CustomRule
 import io.github.fuzzylogic112.clearpop.core.model.EngineSettings
@@ -115,6 +116,15 @@ class ClearPopViewModel(application: Application) : AndroidViewModel(application
             repo.setFloatingPickerEnabled(enabled)
         }
     }
+
+    fun setShowSkipToast(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setShowSkipToast(enabled)
+        }
+    }
+
+    suspend fun importLiTiaotiaoJson(rawText: String, defaultPackageName: String = "*"): LiTiaotiaoImportResult =
+        repo.importLiTiaotiaoJson(rawText, defaultPackageName)
 
     fun setThemePreset(preset: ThemePresetId) {
         viewModelScope.launch {
