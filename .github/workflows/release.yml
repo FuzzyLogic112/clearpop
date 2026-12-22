@@ -46,11 +46,17 @@ jobs:
           BUILD_TOOLS=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
 
-          echo "=== Auditing Release APK Binary Permissions ==="
+          echo "=== Auditing Release APK Binary Permissions & Launchable Activity ==="
           PERMS=$("${BUILD_TOOLS}/aapt2" dump permissions "${UNSIGNED_APK}")
           echo "${PERMS}"
           if echo "${PERMS}" | grep -q "android.permission.INTERNET"; then
             echo "PRIVACY FAILURE: Release APK declares INTERNET permission!"
+            exit 1
+          fi
+          BADGING=$("${BUILD_TOOLS}/aapt2" dump badging "${UNSIGNED_APK}")
+          echo "${BADGING}" | grep -E "package:|launchable-activity:|application-label:"
+          if ! echo "${BADGING}" | grep -q "launchable-activity: name='io.github.fuzzylogic112.clearpop.MainActivity'"; then
+            echo "LAUNCHER FAILURE: Release APK has no launchable MainActivity!"
             exit 1
           fi
 

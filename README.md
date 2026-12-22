@@ -57,7 +57,7 @@
 git clone https://github.com/FuzzyLogic112/clearpop.git
 cd clearpop
 
-# 运行 43 项 JVM 核心单元测试（含规则匹配、防误点负例、冷却防抖、JSON 校验、Manifest 零联网断言）
+# 运行 45 项 JVM 核心单元测试（含规则匹配、防误点负例、冷却防抖、JSON 校验、Manifest 零联网与启动入口断言）
 ./gradlew testDebugUnitTest
 
 # 运行 Android Lint 静态检查与构建
@@ -65,8 +65,8 @@ cd clearpop
 ```
 
 ### 已验证项
-- `./gradlew testDebugUnitTest`：4 个测试文件 / **43 项核心单元测试全部通过**（含开屏/弹窗/上下文正负例、聊天/银行/输入法防误点、冷却与单页上限、JSON 导入校验与 XML DOM 级 `ManifestPrivacyTest`）。
-- `./gradlew lintDebug` & `assembleRelease`：GitHub Actions（`ubuntu-latest` + JDK 21 + Android SDK 35）全绿通过，且经 `aapt2 dump permissions` 实测最终 APK 二进制 **0 网络权限**、`apksigner verify` v2/v3 签名校验通过。
+- `./gradlew testDebugUnitTest`：4 个测试文件 / **45 项核心单元测试全部通过**（含开屏/弹窗/上下文正负例、聊天/银行/输入法防误点、冷却与单页上限、JSON 导入校验、XML DOM 级 `LAUNCHER` 入口校验与零联网断言）。
+- `./gradlew lintDebug` & `assembleRelease`：GitHub Actions（`ubuntu-latest` + JDK 21 + Android SDK 35）全绿通过，且经 `aapt2 dump badging` 实测确认 `launchable-activity: io.github.fuzzylogic112.clearpop.MainActivity`、经 `aapt2 dump permissions` 实测最终 APK 二进制 **0 网络权限**、`apksigner verify` v2/v3 签名校验通过。
 - *未实测说明*：界面预览图 `docs/preview.png` 为按 Compose 组件结构绘制的视觉展示图；本轮所有编译、43 项单测、Lint、二进制权限核验与 APK 签名均已在 GitHub 云端 Android SDK 环境实测通过，尚未在多品牌实体真机逐台手测。
 
 ---
@@ -85,7 +85,7 @@ clearpop/
 │       ├── data/                  # Room 本地数据库与 DataStore 偏好设置
 │       ├── service/               # 无障碍服务、节点快照映射、悬浮采集球与快捷磁贴
 │       └── ui/                    # Jetpack Compose 4 套冰雾画风与 4 大主页面
-├── app/src/test/                  # 43 项 JVM 单元测试
+├── app/src/test/                  # 45 项 JVM 单元测试
 ├── docs/preview.png               # 原生界面预览图（右下角标注编程语言）
 ├── .gitattributes                 # 确保 GitHub 右侧 Languages 准确主显 Kotlin
 ├── LICENSE                        # MIT License

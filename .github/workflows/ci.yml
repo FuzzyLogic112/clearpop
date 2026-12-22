@@ -36,7 +36,7 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
 
-      - name: Verify merged APK binary declares ZERO INTERNET permission
+      - name: Verify merged APK binary has launchable MainActivity & ZERO INTERNET permission
         run: |
           set -euo pipefail
           BUILD_TOOLS=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
@@ -47,4 +47,10 @@ jobs:
             echo "PRIVACY FAILURE: Merged APK unexpectedly contains INTERNET permission!"
             exit 1
           fi
-          echo "ZERO_NETWORK_BINARY_VERIFIED=TRUE"
+          BADGING=$("${BUILD_TOOLS}/aapt2" dump badging "${APK}")
+          echo "${BADGING}" | grep -E "package:|launchable-activity:|application-label:"
+          if ! echo "${BADGING}" | grep -q "launchable-activity: name='io.github.fuzzylogic112.clearpop.MainActivity'"; then
+            echo "LAUNCHER FAILURE: APK has no launchable MainActivity!"
+            exit 1
+          fi
+          echo "ZERO_NETWORK_AND_LAUNCHER_VERIFIED=TRUE"
