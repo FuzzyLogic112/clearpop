@@ -124,6 +124,7 @@ sealed interface MatchAction {
         val nodeId: Int,
         val fallbackX: Float,
         val fallbackY: Float,
+        val preferGesture: Boolean = false,
     ) : MatchAction
 
     data class TapCoordinate(
@@ -141,6 +142,8 @@ data class MatchDecision(
     val matchedLabel: String,
     val cooldownMs: Long,
     val action: MatchAction,
+    val targetFingerprint: String = "",
+    val isRetryEscalation: Boolean = false,
 )
 
 data class HitLogEntry(

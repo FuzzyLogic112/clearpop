@@ -12,8 +12,8 @@ data class MappedWindow(
 )
 
 object NodeSnapshotMapper {
-    private const val MAX_NODES = 160
-    private const val MAX_DEPTH = 16
+    private const val MAX_NODES = 240
+    private const val MAX_DEPTH = 20
 
     fun map(
         root: AccessibilityNodeInfo,

@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,6 +74,14 @@ fun ClearPopRoot(
     var activeTab by remember { mutableStateOf(MainTab.OVERVIEW) }
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var canOneTapActivate by remember { mutableStateOf(AccessibilityActivator.hasWriteSecureSettings(context)) }
+    var isIgnoringBatteryOptimizations by remember {
+        mutableStateOf(
+            runCatching {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+            }.getOrDefault(false),
+        )
+    }
     val romGuide = remember { AccessibilityActivator.currentRomGuide() }
     val adbGrantCommand = remember(context.packageName) {
         AccessibilityActivator.adbGrantOneTapCommand(context.packageName)
@@ -83,6 +92,10 @@ fun ClearPopRoot(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasOverlayPermission = Settings.canDrawOverlays(context)
                 canOneTapActivate = AccessibilityActivator.hasWriteSecureSettings(context)
+                isIgnoringBatteryOptimizations = runCatching {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                }.getOrDefault(false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -239,11 +252,23 @@ fun ClearPopRoot(
                         MainTab.SETTINGS -> SettingsScreen(
                             state = state,
                             canOneTapActivate = canOneTapActivate,
+                            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                            romGuide = romGuide,
                             adbGrantCommand = adbGrantCommand,
                             onCopyAdbCommand = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 cm?.setPrimaryClip(ClipData.newPlainText("ClearPop ADB Command", adbGrantCommand))
                                 scope.launch { snackbarHostState.showSnackbar("已复制一次性授权命令，可在电脑 ADB 或 Shizuku 执行") }
+                            },
+                            onOpenBatterySettings = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:${context.packageName}"),
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
                             },
                             onSelectTheme = vm::setThemePreset,
                             onAddWhitelist = { pkg ->

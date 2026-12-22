@@ -376,19 +376,117 @@ class PopupRuleEngineTest {
     }
 
     @Test
-    fun `enforces cooldown after recording trigger and re-allows after expiry`() {
+    fun `escalates once to gesture if ACTION_CLICK lingers then circuit-breaks to stop repeated spam`() {
         val engine = PopupRuleEngine(CooldownTracker())
         val win = makeWindow(
             nodes = listOf(UiNodeSnapshot(nodeId = 1, text = "跳过", clickable = true, bounds = NodeBounds(840, 120, 1020, 200))),
         )
+        // Attempt 1: initial clean ACTION_CLICK
         val first = engine.evaluate(win, defaultSettings, nowMs = 10_000L)
         assertNotNull(first)
-        engine.recordTriggered(first!!, win.activityClassName, nowMs = 10_000L)
+        assertEquals(false, first!!.isRetryEscalation)
+        assertEquals(false, (first.action as MatchAction.ClickNode).preferGesture)
+        engine.recordTriggered(first, win.activityClassName, nowMs = 10_000L, usedGesture = false)
 
-        // Within 1200ms cooldown -> suppressed
-        assertNull(engine.evaluate(win, defaultSettings, nowMs = 10_500L))
-        // After cooldown -> allowed again
-        assertNotNull(engine.evaluate(win, defaultSettings, nowMs = 11_300L))
+        // Rapid content-changed frames within 450ms -> suppressed (no flickering spam)
+        assertNull(engine.evaluate(win, defaultSettings, nowMs = 10_200L))
+        assertNull(engine.evaluate(win, defaultSettings, nowMs = 10_400L))
+
+        // At +500ms if exact same skip button is STILL on screen -> escalate ONCE to gesture tap
+        val retry = engine.evaluate(win, defaultSettings, nowMs = 10_500L)
+        assertNotNull(retry)
+        assertTrue(retry!!.isRetryEscalation)
+        assertTrue((retry.action as MatchAction.ClickNode).preferGesture)
+        engine.recordTriggered(retry, win.activityClassName, nowMs = 10_500L, usedGesture = true)
+
+        // Circuit-breaker engaged: NEVER spams that same target again during the session
+        assertNull(engine.evaluate(win, defaultSettings, nowMs = 11_500L))
+        assertNull(engine.evaluate(win, defaultSettings, nowMs = 15_000L))
+        assertNull(engine.evaluate(win, defaultSettings, nowMs = 25_000L))
+
+        // Leaving app and returning starts a clean session -> skips immediately again
+        engine.onForegroundPackageChanged("com.miui.home")
+        engine.onForegroundPackageChanged(win.packageName)
+        assertNotNull(engine.evaluate(win, defaultSettings, nowMs = 26_000L))
+    }
+
+    @Test
+    fun `never climbs into full-screen clickable ad container and uses surgical gesture on compact skip button`() {
+        val engine = PopupRuleEngine()
+        val win = makeWindow(
+            nodes = listOf(
+                UiNodeSnapshot(
+                    nodeId = 1,
+                    clickable = true,
+                    bounds = NodeBounds(0, 0, 1080, 2400), // Full-screen ad container!
+                ),
+                UiNodeSnapshot(
+                    nodeId = 2,
+                    parentId = 1,
+                    text = "跳过 5s",
+                    clickable = false,
+                    bounds = NodeBounds(860, 110, 1030, 190),
+                ),
+            ),
+        )
+        val decision = engine.evaluate(win, defaultSettings)
+        assertNotNull(decision)
+        val click = decision!!.action as MatchAction.ClickNode
+        assertEquals(2, click.nodeId) // Must target the compact skip button, NOT node 1!
+        assertTrue(click.preferGesture) // Uses direct gesture on (945, 150)
+    }
+
+    @Test
+    fun `rejects inline feed close icon inside dense scrollable RecyclerView to prevent feedback menu spam`() {
+        val engine = PopupRuleEngine()
+        val feedNodes = buildList {
+            add(UiNodeSnapshot(nodeId = 1, className = "androidx.recyclerview.widget.RecyclerView", bounds = NodeBounds(0, 200, 1080, 2200)))
+            add(UiNodeSnapshot(nodeId = 2, text = "限时优惠", bounds = NodeBounds(40, 400, 300, 460)))
+            add(UiNodeSnapshot(nodeId = 3, contentDescription = "关闭", clickable = true, bounds = NodeBounds(940, 400, 1020, 460)))
+            for (i in 4..45) {
+                add(UiNodeSnapshot(nodeId = i, text = "推荐内容条目 $i", bounds = NodeBounds(40, 500 + i * 20, 900, 520 + i * 20)))
+            }
+        }
+        val denseFeed = makeWindow(
+            activity = "com.demo.feed.MainFeedActivity",
+            nodes = feedNodes,
+        )
+        assertNull(engine.evaluate(denseFeed, defaultSettings))
+    }
+
+    @Test
+    fun `never re-clicks inside ad feedback reason menu`() {
+        val engine = PopupRuleEngine()
+        val feedbackDialog = makeWindow(
+            nodes = listOf(
+                UiNodeSnapshot(nodeId = 1, text = "为什么看到此广告", bounds = NodeBounds(100, 900, 800, 980)),
+                UiNodeSnapshot(nodeId = 2, text = "限时优惠", bounds = NodeBounds(100, 1000, 500, 1060)),
+                UiNodeSnapshot(nodeId = 3, contentDescription = "关闭广告", clickable = true, bounds = NodeBounds(900, 900, 980, 980)),
+            ),
+        )
+        assertNull(engine.evaluate(feedbackDialog, defaultSettings))
+    }
+
+    @Test
+    fun `protects Huawei, Honor, Xiaomi, OPPO, vivo, Samsung OEM system managers and IMEs by default`() {
+        val engine = PopupRuleEngine()
+        val skipNode = listOf(
+            UiNodeSnapshot(nodeId = 1, text = "跳过", clickable = true, bounds = NodeBounds(840, 120, 1020, 200)),
+        )
+        val oemPkgs = listOf(
+            "com.huawei.systemmanager",
+            "com.huawei.ohos.inputmethod",
+            "com.hihonor.systemmanager",
+            "com.hihonor.android.launcher",
+            "com.miui.securitycenter",
+            "com.oplus.safecenter",
+            "com.iqoo.secure",
+            "com.samsung.android.honeyboard",
+            "com.tencent.wetype",
+        )
+        for (pkg in oemPkgs) {
+            assertNull("Expected OEM package $pkg to be safely whitelisted", engine.evaluate(makeWindow(pkg = pkg, nodes = skipNode), defaultSettings))
+        }
     }
 
     @Test

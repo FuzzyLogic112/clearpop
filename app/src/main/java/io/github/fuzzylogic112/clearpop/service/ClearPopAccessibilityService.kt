@@ -10,6 +10,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import io.github.fuzzylogic112.clearpop.ClearPopApp
 import io.github.fuzzylogic112.clearpop.MainActivity
@@ -46,6 +47,8 @@ class ClearPopAccessibilityService : AccessibilityService() {
     private var currentActivity: String? = null
 
     private var lastContentScanMs: Long = 0L
+    private var quietUntilMs: Long = 0L
+    private var pendingFollowUpScan: Runnable? = null
     private var floatingPicker: FloatingPickerController? = null
 
     override fun onServiceConnected() {
@@ -90,9 +93,14 @@ class ClearPopAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        val nowMs = System.currentTimeMillis()
         val eventPkg = event.packageName?.toString().orEmpty()
-        if (eventPkg.isNotBlank()) {
+
+        if (eventPkg.isNotBlank() && eventPkg != currentPackage) {
             currentPackage = eventPkg
+            currentActivity = null
+            cancelFollowUpScan()
+            engine.onForegroundPackageChanged(eventPkg)
         }
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -101,18 +109,27 @@ class ClearPopAccessibilityService : AccessibilityService() {
                 currentActivity = cls
             }
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            val now = System.currentTimeMillis()
-            if (now - lastContentScanMs < CONTENT_SCAN_THROTTLE_MS) return
-            lastContentScanMs = now
+            if (nowMs - lastContentScanMs < CONTENT_SCAN_THROTTLE_MS) return
+            lastContentScanMs = nowMs
         }
 
+        if (nowMs < quietUntilMs) return
+        evaluateCurrentWindow(event = event, nowMs = nowMs)
+    }
+
+    private fun evaluateCurrentWindow(event: AccessibilityEvent?, nowMs: Long) {
         val settings = currentSettings
-        val nowMs = System.currentTimeMillis()
         if (!settings.masterEnabled || settings.isPausedAt(nowMs)) return
 
-        val root = rootInActiveWindow ?: return
+        val root = resolveBestRoot(event) ?: return
         val pkg = root.packageName?.toString()?.takeIf { it.isNotBlank() } ?: currentPackage
         if (pkg.isBlank()) return
+
+        if (pkg != currentPackage) {
+            currentPackage = pkg
+            currentActivity = null
+            engine.onForegroundPackageChanged(pkg)
+        }
 
         val metrics = resources.displayMetrics
         val mapped = NodeSnapshotMapper.map(
@@ -131,19 +148,28 @@ class ClearPopAccessibilityService : AccessibilityService() {
             nowMs = nowMs,
         ) ?: return
 
+        var usedGesture = false
         val executedType = when (val action = decision.action) {
             is MatchAction.ClickNode -> {
-                val target = mapped.liveNodes[action.nodeId]
-                val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-                if (clicked) {
-                    "节点点击"
-                } else {
+                if (action.preferGesture) {
+                    usedGesture = true
                     performTapGesture(action.fallbackX, action.fallbackY)
-                    "坐标补点"
+                    if (decision.isRetryEscalation) "坐标补点" else "精准手势"
+                } else {
+                    val target = mapped.liveNodes[action.nodeId]
+                    val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                    if (clicked) {
+                        "节点点击"
+                    } else {
+                        usedGesture = true
+                        performTapGesture(action.fallbackX, action.fallbackY)
+                        "坐标补点"
+                    }
                 }
             }
 
             is MatchAction.TapCoordinate -> {
+                usedGesture = true
                 if (action.delayMs > 0L) {
                     mainHandler.postDelayed(
                         { performTapGesture(action.x, action.y) },
@@ -156,7 +182,27 @@ class ClearPopAccessibilityService : AccessibilityService() {
             }
         }
 
-        engine.recordTriggered(decision, currentActivity, nowMs)
+        quietUntilMs = nowMs + POST_ACTION_QUIET_MS
+        engine.recordTriggered(
+            decision = decision,
+            activityClassName = currentActivity,
+            nowMs = nowMs,
+            usedGesture = usedGesture,
+        )
+
+        // If we tried ACTION_CLICK first and the ad SDK silently swallowed it without emitting
+        // further events, schedule ONE clean follow-up verification scan after 520ms.
+        cancelFollowUpScan()
+        if (!usedGesture && !decision.isRetryEscalation) {
+            val followUp = Runnable {
+                evaluateCurrentWindow(event = null, nowMs = System.currentTimeMillis())
+            }
+            pendingFollowUpScan = followUp
+            mainHandler.postDelayed(followUp, ACTION_CLICK_FOLLOW_UP_DELAY_MS)
+        }
+
+        // Never duplicate logs when performing a clean 2nd-stage gesture escalation
+        if (decision.isRetryEscalation) return
 
         val appLabel = resolveAppLabel(this, decision.packageName)
         val repo = (application as ClearPopApp).repository
@@ -176,12 +222,50 @@ class ClearPopAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Resilient root lookup across Android OEMs (especially Huawei HarmonyOS & Honor MagicOS,
+     * where rootInActiveWindow can momentarily return null or lag behind an overlay Dialog window):
+     * 1. Prefer the highest-layer active TYPE_APPLICATION window from getWindows()
+     * 2. Fall back to rootInActiveWindow
+     * 3. Final fallback: climb event.source to its window root
+     */
+    private fun resolveBestRoot(event: AccessibilityEvent?): AccessibilityNodeInfo? {
+        val interactiveWindows = runCatching { windows }.getOrNull().orEmpty()
+        val topAppWindowRoot = interactiveWindows
+            .asSequence()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+            .sortedByDescending { it.layer }
+            .mapNotNull { runCatching { it.root }.getOrNull() }
+            .firstOrNull { !it.packageName.isNullOrBlank() && it.packageName != packageName }
+
+        if (topAppWindowRoot != null) return topAppWindowRoot
+
+        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+        if (activeRoot != null) return activeRoot
+
+        val source = runCatching { event?.source }.getOrNull() ?: return null
+        var node: AccessibilityNodeInfo = source
+        var hops = 0
+        while (hops < 20) {
+            val parent = runCatching { node.parent }.getOrNull() ?: break
+            node = parent
+            hops += 1
+        }
+        return node
+    }
+
+    private fun cancelFollowUpScan() {
+        pendingFollowUpScan?.let { mainHandler.removeCallbacks(it) }
+        pendingFollowUpScan = null
+    }
+
     override fun onInterrupt() {
-        // No-op; Android calls this if accessibility feedback is interrupted
+        cancelFollowUpScan()
     }
 
     override fun onDestroy() {
         _isServiceConnected.value = false
+        cancelFollowUpScan()
         mainHandler.post {
             floatingPicker?.hide()
             floatingPicker = null
@@ -220,7 +304,7 @@ class ClearPopAccessibilityService : AccessibilityService() {
     }
 
     private fun captureCurrentSnapshot(): WindowSnapshot? {
-        val root = rootInActiveWindow ?: return null
+        val root = resolveBestRoot(null) ?: return null
         val pkg = root.packageName?.toString()?.takeIf { it.isNotBlank() } ?: currentPackage
         if (pkg.isBlank()) return null
         val metrics = resources.displayMetrics
@@ -237,13 +321,15 @@ class ClearPopAccessibilityService : AccessibilityService() {
         val safeX = x.coerceIn(1f, (resources.displayMetrics.widthPixels - 1).coerceAtLeast(1).toFloat())
         val safeY = y.coerceIn(1f, (resources.displayMetrics.heightPixels - 1).coerceAtLeast(1).toFloat())
         val path = Path().apply { moveTo(safeX, safeY) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 48L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
+        runCatching { dispatchGesture(gesture, null, null) }
     }
 
     companion object {
-        private const val CONTENT_SCAN_THROTTLE_MS = 120L
+        private const val CONTENT_SCAN_THROTTLE_MS = 180L
+        private const val POST_ACTION_QUIET_MS = 280L
+        private const val ACTION_CLICK_FOLLOW_UP_DELAY_MS = 520L
 
         private val _isServiceConnected = MutableStateFlow(false)
         val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()

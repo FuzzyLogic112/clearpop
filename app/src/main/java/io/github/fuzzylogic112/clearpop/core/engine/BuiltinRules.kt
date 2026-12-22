@@ -4,14 +4,23 @@ import io.github.fuzzylogic112.clearpop.core.model.BuiltinStrategy
 import io.github.fuzzylogic112.clearpop.core.model.UiNodeSnapshot
 import io.github.fuzzylogic112.clearpop.core.model.WindowSnapshot
 
+data class ResolvedClickTarget(
+    val node: UiNodeSnapshot,
+    val label: String,
+    val preferGesture: Boolean,
+)
+
 object BuiltinRules {
     /**
-     * Core system, launcher, IME, and sensitive banking packages skipped by default
-     * so ClearPop never interferes with system navigation, typing, or financial confirmations.
+     * Core system, launcher, OEM security/installer, IME, and sensitive banking packages
+     * skipped by default across Xiaomi/HyperOS, Huawei/HarmonyOS, Honor/MagicOS, OPPO/ColorOS,
+     * vivo/OriginOS, Samsung/OneUI, Meizu/Flyme, and AOSP.
      */
     val DEFAULT_SAFE_WHITELIST: Set<String> = setOf(
+        // ClearPop itself
         "io.github.fuzzylogic112.clearpop",
         "io.github.fuzzylogic112.clearpop.debug",
+        // Core Android system & installers
         "android",
         "com.android.systemui",
         "com.android.settings",
@@ -23,22 +32,68 @@ object BuiltinRules {
         "com.android.incallui",
         "com.android.phone",
         "com.android.mms",
+        "com.android.camera",
+        // OEM Launchers
         "com.miui.home",
         "com.huawei.android.launcher",
         "com.hihonor.android.launcher",
         "com.oppo.launcher",
+        "com.android.launcher",
         "com.bbk.launcher2",
         "com.sec.android.app.launcher",
+        "com.meizu.flyme.launcher",
         "com.google.android.apps.nexuslauncher",
+        // OEM Security Centers, Package Installers & App Stores
+        "com.miui.securitycenter",
+        "com.miui.packageinstaller",
+        "com.xiaomi.market",
+        "com.huawei.systemmanager",
+        "com.huawei.appmarket",
+        "com.huawei.android.internal.app",
+        "com.huawei.camera",
+        "com.hihonor.systemmanager",
+        "com.hihonor.appmarket",
+        "com.hihonor.camera",
+        "com.coloros.safecenter",
+        "com.oplus.safecenter",
+        "com.heytap.market",
+        "com.iqoo.secure",
+        "com.vivo.permissionmanager",
+        "com.bbk.appstore",
+        "com.vivo.appstore",
+        "com.samsung.android.lool",
+        "com.samsung.android.packageinstaller",
+        "com.meizu.safe",
+        // Input Methods (IMEs across all OEMs)
         "com.sohu.inputmethod.sogou",
+        "com.sohu.inputmethod.sogou.xiaomi",
+        "com.sohu.inputmethod.sogou.oppo",
+        "com.sohu.inputmethod.sogou.vivo",
         "com.baidu.input",
+        "com.baidu.input_mi",
+        "com.baidu.input_huawei",
+        "com.baidu.input_oppo",
+        "com.baidu.input_vivo",
         "com.iflytek.inputmethod",
+        "com.iflytek.inputmethod.miui",
+        "com.huawei.ohos.inputmethod",
+        "com.hihonor.inputmethod",
+        "com.samsung.android.honeyboard",
+        "com.meizu.flyme.input",
+        "com.tencent.wetype",
+        "com.tencent.qqpinyin",
         "com.google.android.inputmethod.latin",
+        // Major Banking & Payment Apps
         "com.icbc",
         "com.chinamworld.main",
         "com.cmb.pb",
         "com.android.bankabc",
         "com.chinamworld.bocmbci",
+        "com.bankcomm.Bankcomm",
+        "com.yitong.mbank.psbc",
+        "com.cib.cibmb",
+        "com.ecitic.bank.mobile",
+        "com.unionpay",
     )
 
     private val SPLASH_TEXT_PATTERNS = listOf(
@@ -95,18 +150,35 @@ object BuiltinRules {
         "dismiss",
     )
 
-    private val AD_POPUP_CONTEXT_SIGNALS = listOf(
-        "广告",
-        "推广",
-        "立即领取",
-        "立即开通",
+    /**
+     * Focused modal/promo popup signals. Deliberately omits generic feed words like "广告"/"推广"/"去看看"
+     * alone so normal scrollable feeds don't trigger repeated clicks on inline feedback 'x' buttons.
+     */
+    private val MODAL_PROMO_CONTEXT_SIGNALS = listOf(
         "限时优惠",
         "会员特惠",
         "领红包",
-        "去看看",
-        "立即参与",
-        "免费领",
+        "立即领取",
+        "立即开通",
         "专属福利",
+        "新人专享",
+        "恭喜获得",
+        "签到领",
+        "免费试用",
+        "关闭广告",
+        "关闭弹窗",
+    )
+
+    /**
+     * If an ad-feedback menu is already open (from clicking an inline feed ad 'x'), do NOT
+     * keep clicking generic close icons inside it.
+     */
+    private val AD_FEEDBACK_MENU_SIGNALS = listOf(
+        "为什么看到此广告",
+        "举报广告",
+        "屏蔽此广告",
+        "减少此类推荐",
+        "选择关闭原因",
     )
 
     private val UPDATE_RATING_CONTEXT_SIGNALS = listOf(
@@ -162,7 +234,7 @@ object BuiltinRules {
         strategy: BuiltinStrategy,
         window: WindowSnapshot,
         nodeIndex: Map<Int, UiNodeSnapshot>,
-    ): Pair<UiNodeSnapshot, String>? {
+    ): ResolvedClickTarget? {
         return when (strategy) {
             BuiltinStrategy.SPLASH_SKIP -> matchSplashSkip(window, nodeIndex)
             BuiltinStrategy.POPUP_CLOSE -> matchPopupClose(window, nodeIndex)
@@ -186,10 +258,10 @@ object BuiltinRules {
     private fun matchSplashSkip(
         window: WindowSnapshot,
         nodeIndex: Map<Int, UiNodeSnapshot>,
-    ): Pair<UiNodeSnapshot, String>? {
+    ): ResolvedClickTarget? {
         for (node in window.nodes) {
             if (!node.visibleToUser || !node.enabled || node.editable) continue
-            if (!isCompactControl(node, window, maxWidthRatio = 0.55f, maxHeightRatio = 0.22f)) continue
+            if (!isCompactControl(node, window, maxWidthRatio = 0.50f, maxHeightRatio = 0.18f)) continue
 
             val candidates = listOfNotNull(
                 node.text?.trim()?.takeIf { it.isNotEmpty() },
@@ -197,15 +269,28 @@ object BuiltinRules {
             )
             for (label in candidates) {
                 if (label.length <= 12 && SPLASH_TEXT_PATTERNS.any { it.matches(label) }) {
-                    val target = resolveClickableTarget(node, nodeIndex) ?: continue
-                    return target to label
+                    return buildCompactClickTarget(
+                        node = node,
+                        label = label,
+                        window = window,
+                        nodeIndex = nodeIndex,
+                        maxWidthRatio = 0.52f,
+                        maxHeightRatio = 0.20f,
+                    )
                 }
             }
 
             val resName = extractResourceEntry(node.viewIdResourceName)
             if (resName != null && SPLASH_ID_HINTS.any { resName.contains(it, ignoreCase = true) }) {
-                val target = resolveClickableTarget(node, nodeIndex) ?: continue
-                return target to (node.text?.trim()?.takeIf { it.isNotEmpty() } ?: "#$resName")
+                val label = node.text?.trim()?.takeIf { it.isNotEmpty() } ?: "#$resName"
+                return buildCompactClickTarget(
+                    node = node,
+                    label = label,
+                    window = window,
+                    nodeIndex = nodeIndex,
+                    maxWidthRatio = 0.52f,
+                    maxHeightRatio = 0.20f,
+                )
             }
         }
         return null
@@ -214,8 +299,11 @@ object BuiltinRules {
     private fun matchPopupClose(
         window: WindowSnapshot,
         nodeIndex: Map<Int, UiNodeSnapshot>,
-    ): Pair<UiNodeSnapshot, String>? {
-        val hasAdContext = windowContainsAnySignal(window, AD_POPUP_CONTEXT_SIGNALS)
+    ): ResolvedClickTarget? {
+        if (windowContainsAnySignal(window, AD_FEEDBACK_MENU_SIGNALS)) return null
+
+        val isLikelyModal = looksLikeModalPopup(window)
+        val hasModalPromoContext = isLikelyModal && windowContainsAnySignal(window, MODAL_PROMO_CONTEXT_SIGNALS)
 
         for (node in window.nodes) {
             if (!node.visibleToUser || !node.enabled || node.editable) continue
@@ -224,8 +312,14 @@ object BuiltinRules {
 
             val resName = extractResourceEntry(node.viewIdResourceName)
             if (resName != null && HIGH_CONFIDENCE_POPUP_CLOSE_IDS.any { resName.contains(it, ignoreCase = true) }) {
-                val target = resolveClickableTarget(node, nodeIndex) ?: continue
-                return target to "#$resName"
+                return buildCompactClickTarget(
+                    node = node,
+                    label = "#$resName",
+                    window = window,
+                    nodeIndex = nodeIndex,
+                    maxWidthRatio = 0.28f,
+                    maxHeightRatio = 0.16f,
+                )
             }
 
             val desc = node.contentDescription?.trim().orEmpty()
@@ -236,14 +330,25 @@ object BuiltinRules {
             if (normalizedDesc in HIGH_CONFIDENCE_POPUP_CLOSE_DESCS ||
                 normalizedText in HIGH_CONFIDENCE_POPUP_CLOSE_DESCS
             ) {
-                val target = resolveClickableTarget(node, nodeIndex) ?: continue
-                return target to desc.ifEmpty { text }
+                return buildCompactClickTarget(
+                    node = node,
+                    label = desc.ifEmpty { text },
+                    window = window,
+                    nodeIndex = nodeIndex,
+                    maxWidthRatio = 0.28f,
+                    maxHeightRatio = 0.16f,
+                )
             }
 
-            if (hasAdContext && (normalizedDesc in GENERIC_CLOSE_LABELS || normalizedText in GENERIC_CLOSE_LABELS)) {
-                val target = resolveClickableTarget(node, nodeIndex) ?: continue
-                val matched = desc.ifEmpty { text }
-                return target to matched
+            if (hasModalPromoContext && (normalizedDesc in GENERIC_CLOSE_LABELS || normalizedText in GENERIC_CLOSE_LABELS)) {
+                return buildCompactClickTarget(
+                    node = node,
+                    label = desc.ifEmpty { text },
+                    window = window,
+                    nodeIndex = nodeIndex,
+                    maxWidthRatio = 0.28f,
+                    maxHeightRatio = 0.16f,
+                )
             }
         }
         return null
@@ -255,7 +360,7 @@ object BuiltinRules {
         contextSignals: List<String>,
         dismissLabels: Set<String>,
         maxLabelLen: Int,
-    ): Pair<UiNodeSnapshot, String>? {
+    ): ResolvedClickTarget? {
         if (!windowContainsAnySignal(window, contextSignals)) return null
 
         for (node in window.nodes) {
@@ -265,11 +370,67 @@ object BuiltinRules {
                 ?: continue
             if (label.length > maxLabelLen) continue
             if (label in dismissLabels) {
-                val target = resolveClickableTarget(node, nodeIndex) ?: continue
-                return target to label
+                val target = resolveCompactClickableTarget(
+                    node = node,
+                    nodeIndex = nodeIndex,
+                    window = window,
+                    maxWidthRatio = 0.85f,
+                    maxHeightRatio = 0.18f,
+                ) ?: continue
+                return ResolvedClickTarget(node = target, label = label, preferGesture = false)
             }
         }
         return null
+    }
+
+    /**
+     * Builds a safe click target:
+     * - If the node itself or a COMPACT ancestor (within maxWidthRatio x maxHeightRatio) is clickable,
+     *   returns that compact clickable node (never climbing into a full-screen ad container!).
+     * - If only an oversized ancestor or no ancestor is clickable, falls back to dispatching a clean
+     *   gesture tap directly on the matched button's own bounds (preferGesture = true).
+     */
+    private fun buildCompactClickTarget(
+        node: UiNodeSnapshot,
+        label: String,
+        window: WindowSnapshot,
+        nodeIndex: Map<Int, UiNodeSnapshot>,
+        maxWidthRatio: Float,
+        maxHeightRatio: Float,
+    ): ResolvedClickTarget {
+        val compactClickable = resolveCompactClickableTarget(
+            node = node,
+            nodeIndex = nodeIndex,
+            window = window,
+            maxWidthRatio = maxWidthRatio,
+            maxHeightRatio = maxHeightRatio,
+        )
+        return if (compactClickable != null) {
+            ResolvedClickTarget(node = compactClickable, label = label, preferGesture = false)
+        } else {
+            ResolvedClickTarget(node = node, label = label, preferGesture = true)
+        }
+    }
+
+    /**
+     * Distinguishes true modal/dialog popups from dense scrollable home feeds so generic
+     * "关闭" buttons on feed banners don't repeatedly open feedback menus.
+     */
+    internal fun looksLikeModalPopup(window: WindowSnapshot): Boolean {
+        val act = window.activityClassName.orEmpty().lowercase()
+        if (act.contains("dialog") || act.contains("popup") || act.contains("modal") || act.contains("adactivity")) {
+            return true
+        }
+        val hasScrollFeed = window.nodes.any { node ->
+            val cls = node.className.orEmpty()
+            cls.contains("RecyclerView", ignoreCase = true) ||
+                cls.contains("ListView", ignoreCase = true) ||
+                cls.contains("ViewPager", ignoreCase = true)
+        }
+        if (hasScrollFeed && window.nodes.size > 35) {
+            return false
+        }
+        return window.nodes.size <= 55
     }
 
     internal fun windowContainsAnySignal(window: WindowSnapshot, signals: List<String>): Boolean {
@@ -287,16 +448,24 @@ object BuiltinRules {
         return false
     }
 
-    internal fun resolveClickableTarget(
+    internal fun resolveCompactClickableTarget(
         node: UiNodeSnapshot,
         nodeIndex: Map<Int, UiNodeSnapshot>,
+        window: WindowSnapshot,
+        maxWidthRatio: Float = 0.55f,
+        maxHeightRatio: Float = 0.22f,
     ): UiNodeSnapshot? {
         if (node.clickable && node.enabled) return node
         var currentParentId = node.parentId
         var hops = 0
         while (currentParentId != null && hops < 2) {
             val parent = nodeIndex[currentParentId] ?: break
-            if (parent.clickable && parent.enabled && parent.visibleToUser && !parent.editable) {
+            if (parent.clickable &&
+                parent.enabled &&
+                parent.visibleToUser &&
+                !parent.editable &&
+                isCompactControl(parent, window, maxWidthRatio = maxWidthRatio, maxHeightRatio = maxHeightRatio)
+            ) {
                 return parent
             }
             currentParentId = parent.parentId
@@ -315,7 +484,7 @@ object BuiltinRules {
         }
     }
 
-    private fun isCompactControl(
+    internal fun isCompactControl(
         node: UiNodeSnapshot,
         window: WindowSnapshot,
         maxWidthRatio: Float,

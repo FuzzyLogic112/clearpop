@@ -25,10 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.fuzzylogic112.clearpop.core.engine.BuiltinRules
+import io.github.fuzzylogic112.clearpop.core.guide.RomActivationGuide
 import io.github.fuzzylogic112.clearpop.core.model.ThemePresetId
 import io.github.fuzzylogic112.clearpop.ui.ClearPopUiState
 import io.github.fuzzylogic112.clearpop.ui.components.FrostCard
@@ -64,8 +67,11 @@ import io.github.fuzzylogic112.clearpop.ui.theme.paletteFor
 fun SettingsScreen(
     state: ClearPopUiState,
     canOneTapActivate: Boolean,
+    isIgnoringBatteryOptimizations: Boolean,
+    romGuide: RomActivationGuide,
     adbGrantCommand: String,
     onCopyAdbCommand: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onSelectTheme: (ThemePresetId) -> Unit,
     onAddWhitelist: (String) -> Unit,
     onRemoveWhitelist: (String) -> Unit,
@@ -264,6 +270,95 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("导入 JSON", color = p.inkPrimary, fontSize = 13.sp)
                     }
+                }
+            }
+        }
+
+        // Multi-Brand Compatibility & Keep-Alive Diagnostics Card
+        item {
+            FrostCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhoneAndroid,
+                        contentDescription = null,
+                        tint = p.accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "本机品牌适配与后台保活体检",
+                        color = p.inkPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FrostPill(
+                        text = romGuide.romLabel,
+                        tintBg = p.accentSoft,
+                        tintText = p.accent,
+                    )
+                    FrostPill(
+                        text = if (isIgnoringBatteryOptimizations) "电池优化已放行" else "建议放行电池优化",
+                        tintBg = if (isIgnoringBatteryOptimizations) p.okSoft else p.warnSoft,
+                        tintText = if (isIgnoringBatteryOptimizations) p.ok else p.warn,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "当前设备：${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                    color = p.inkPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = romGuide.compatibilityNote,
+                    color = p.inkMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.glassPill)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = "防杀后台推荐配置（${romGuide.romLabel}）",
+                        color = p.inkPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    romGuide.keepAliveSteps.forEachIndexed { idx, step ->
+                        Text(
+                            text = "${idx + 1}. $step",
+                            color = p.inkSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onOpenBatterySettings,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BatteryChargingFull,
+                        contentDescription = null,
+                        tint = p.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("前往设置应用电池 / 自启动", color = p.accent, fontSize = 12.5.sp)
                 }
             }
         }

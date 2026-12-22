@@ -53,13 +53,35 @@ class AccessibilityActivationTest {
     }
 
     @Test
-    fun `detects Huawei, Honor, OPPO, vivo, Samsung and hides restricted unlock below Android 13`() {
-        assertTrue(RomGuideProvider.forDevice("HUAWEI", "HUAWEI", 31).romLabel.contains("华为"))
-        assertFalse(RomGuideProvider.forDevice("HUAWEI", "HUAWEI", 31).supportsRestrictedSettingsUnlock)
-        assertTrue(RomGuideProvider.forDevice("HONOR", "HONOR", 34).romLabel.contains("荣耀"))
-        assertTrue(RomGuideProvider.forDevice("OPPO", "OnePlus", 35).romLabel.contains("ColorOS"))
-        assertTrue(RomGuideProvider.forDevice("vivo", "iQOO", 34).romLabel.contains("OriginOS"))
-        assertTrue(RomGuideProvider.forDevice("samsung", "samsung", 33).romLabel.contains("One UI"))
-        assertTrue(RomGuideProvider.forDevice("Google", "Pixel", 35).romLabel.contains("Android"))
+    fun `detects Huawei, Honor, OPPO, vivo, Samsung, Meizu with keep-alive steps and compatibility notes`() {
+        val huawei = RomGuideProvider.forDevice("HUAWEI", "HUAWEI", 31)
+        assertTrue(huawei.romLabel.contains("华为"))
+        assertFalse(huawei.supportsRestrictedSettingsUnlock)
+        assertTrue(huawei.keepAliveSteps.isNotEmpty())
+        assertTrue(huawei.compatibilityNote.contains("HarmonyOS"))
+
+        val honor = RomGuideProvider.forDevice("HONOR", "HONOR", 34)
+        assertTrue(honor.romLabel.contains("荣耀"))
+        assertTrue(honor.keepAliveSteps.isNotEmpty())
+
+        val oppo = RomGuideProvider.forDevice("OPPO", "OnePlus", 35)
+        assertTrue(oppo.romLabel.contains("ColorOS"))
+        assertTrue(oppo.keepAliveSteps.isNotEmpty())
+
+        val vivo = RomGuideProvider.forDevice("vivo", "iQOO", 34)
+        assertTrue(vivo.romLabel.contains("OriginOS"))
+        assertTrue(vivo.keepAliveSteps.isNotEmpty())
+
+        val samsung = RomGuideProvider.forDevice("samsung", "samsung", 33)
+        assertTrue(samsung.romLabel.contains("One UI"))
+        assertTrue(samsung.keepAliveSteps.isNotEmpty())
+
+        val meizu = RomGuideProvider.forDevice("Meizu", "meizu", 33)
+        assertTrue(meizu.romLabel.contains("魅族"))
+        assertTrue(meizu.keepAliveSteps.isNotEmpty())
+
+        val generic = RomGuideProvider.forDevice("Google", "Pixel", 35)
+        assertTrue(generic.romLabel.contains("Android"))
+        assertTrue(generic.keepAliveSteps.isNotEmpty())
     }
 }

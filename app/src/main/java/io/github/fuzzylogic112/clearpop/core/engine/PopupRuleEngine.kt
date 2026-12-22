@@ -17,6 +17,10 @@ import io.github.fuzzylogic112.clearpop.core.model.WindowSnapshot
 class PopupRuleEngine(
     private val cooldownTracker: CooldownTracker = CooldownTracker(),
 ) {
+    fun onForegroundPackageChanged(packageName: String) {
+        cooldownTracker.onForegroundPackageChanged(packageName)
+    }
+
     fun evaluate(
         window: WindowSnapshot,
         settings: EngineSettings,
@@ -45,18 +49,9 @@ class PopupRuleEngine(
                 continue
             }
 
-            val decision = evaluateCustomRule(rule, window, nodeIndex) ?: continue
-            if (cooldownTracker.canTrigger(
-                    packageName = window.packageName,
-                    activityClassName = window.activityClassName,
-                    ruleId = decision.ruleId,
-                    cooldownMs = decision.cooldownMs,
-                    maxClicksPerWindow = settings.maxClicksPerWindow,
-                    nowMs = nowMs,
-                )
-            ) {
-                return decision
-            }
+            val candidate = evaluateCustomRule(rule, window, nodeIndex) ?: continue
+            val gated = applyTargetGate(candidate, window, settings, nowMs)
+            if (gated != null) return gated
         }
 
         // Priority 2: Built-in general popup/splash strategies
@@ -70,49 +65,92 @@ class PopupRuleEngine(
         for (strategy in orderedBuiltins) {
             if (strategy !in settings.enabledBuiltins) continue
             val matched = BuiltinRules.matchStrategy(strategy, window, nodeIndex) ?: continue
-            val (targetNode, label) = matched
             val ruleId = "builtin:${strategy.name}"
-            if (!cooldownTracker.canTrigger(
-                    packageName = window.packageName,
-                    activityClassName = window.activityClassName,
-                    ruleId = ruleId,
-                    cooldownMs = settings.cooldownMs,
-                    maxClicksPerWindow = settings.maxClicksPerWindow,
-                    nowMs = nowMs,
-                )
-            ) {
-                continue
+            val effectiveCooldown = when (strategy) {
+                BuiltinStrategy.SPLASH_SKIP -> settings.cooldownMs.coerceAtLeast(3_500L)
+                BuiltinStrategy.POPUP_CLOSE -> settings.cooldownMs.coerceAtLeast(2_000L)
+                BuiltinStrategy.UPDATE_RATING, BuiltinStrategy.TEEN_NOTICE -> settings.cooldownMs.coerceAtLeast(2_500L)
             }
-
-            return MatchDecision(
+            val fingerprint = buildFingerprint(matched.node)
+            val candidate = MatchDecision(
                 ruleId = ruleId,
                 ruleName = strategy.displayName,
                 source = MatchSource.BUILTIN,
                 packageName = window.packageName,
-                matchedLabel = label,
-                cooldownMs = settings.cooldownMs,
+                matchedLabel = matched.label,
+                cooldownMs = effectiveCooldown,
                 action = MatchAction.ClickNode(
-                    nodeId = targetNode.nodeId,
-                    fallbackX = targetNode.bounds.centerX,
-                    fallbackY = targetNode.bounds.centerY,
+                    nodeId = matched.node.nodeId,
+                    fallbackX = matched.node.bounds.centerX,
+                    fallbackY = matched.node.bounds.centerY,
+                    preferGesture = matched.preferGesture,
                 ),
+                targetFingerprint = fingerprint,
             )
+
+            val gated = applyTargetGate(candidate, window, settings, nowMs)
+            if (gated != null) return gated
         }
 
         return null
     }
 
-    fun recordTriggered(decision: MatchDecision, activityClassName: String?, nowMs: Long) {
+    fun recordTriggered(
+        decision: MatchDecision,
+        activityClassName: String?,
+        nowMs: Long,
+        usedGesture: Boolean = when (val a = decision.action) {
+            is MatchAction.ClickNode -> a.preferGesture
+            is MatchAction.TapCoordinate -> true
+        },
+    ) {
         cooldownTracker.recordTriggered(
             packageName = decision.packageName,
             activityClassName = activityClassName,
             ruleId = decision.ruleId,
             nowMs = nowMs,
+            targetFingerprint = decision.targetFingerprint,
+            usedGesture = usedGesture,
         )
     }
 
     fun resetCooldowns() {
         cooldownTracker.clear()
+    }
+
+    private fun applyTargetGate(
+        candidate: MatchDecision,
+        window: WindowSnapshot,
+        settings: EngineSettings,
+        nowMs: Long,
+    ): MatchDecision? {
+        val gate = cooldownTracker.evaluateTargetGate(
+            packageName = window.packageName,
+            activityClassName = window.activityClassName,
+            ruleId = candidate.ruleId,
+            targetFingerprint = candidate.targetFingerprint,
+            cooldownMs = candidate.cooldownMs,
+            maxClicksPerWindow = settings.maxClicksPerWindow,
+            nowMs = nowMs,
+        )
+        return when (gate) {
+            CooldownTracker.TargetGate.ALLOW_INITIAL -> candidate
+            CooldownTracker.TargetGate.ALLOW_RETRY_GESTURE -> {
+                val upgradedAction = when (val a = candidate.action) {
+                    is MatchAction.ClickNode -> a.copy(preferGesture = true)
+                    is MatchAction.TapCoordinate -> a
+                }
+                candidate.copy(action = upgradedAction, isRetryEscalation = true)
+            }
+            CooldownTracker.TargetGate.BLOCKED -> null
+        }
+    }
+
+    private fun buildFingerprint(node: UiNodeSnapshot): String {
+        val qx = (node.bounds.centerX / 36f).toInt()
+        val qy = (node.bounds.centerY / 36f).toInt()
+        val idPart = BuiltinRules.extractResourceEntry(node.viewIdResourceName).orEmpty()
+        return "$idPart@${qx}x${qy}"
     }
 
     private fun matchesScope(rule: CustomRule, window: WindowSnapshot): Boolean {
@@ -141,19 +179,22 @@ class PopupRuleEngine(
                         !node.editable &&
                         matchesViewId(node.viewIdResourceName, targetId)
                 } ?: return null
-                val clickable = BuiltinRules.resolveClickableTarget(matchedNode, nodeIndex) ?: matchedNode
+                val compactClickable = BuiltinRules.resolveCompactClickableTarget(matchedNode, nodeIndex, window)
+                val target = compactClickable ?: matchedNode
                 MatchDecision(
                     ruleId = "custom:${rule.id}",
                     ruleName = rule.name,
                     source = MatchSource.CUSTOM,
                     packageName = window.packageName,
                     matchedLabel = matchedNode.text?.trim()?.takeIf { it.isNotEmpty() } ?: targetId,
-                    cooldownMs = rule.cooldownMs.coerceAtLeast(300L),
+                    cooldownMs = rule.cooldownMs.coerceAtLeast(1_500L),
                     action = MatchAction.ClickNode(
-                        nodeId = clickable.nodeId,
-                        fallbackX = clickable.bounds.centerX,
-                        fallbackY = clickable.bounds.centerY,
+                        nodeId = target.nodeId,
+                        fallbackX = target.bounds.centerX,
+                        fallbackY = target.bounds.centerY,
+                        preferGesture = compactClickable == null,
                     ),
+                    targetFingerprint = buildFingerprint(target),
                 )
             }
 
@@ -169,7 +210,8 @@ class PopupRuleEngine(
                     val descOk = d.isNotEmpty() && d.length <= maxLen && d.contains(kw, ignoreCase = true)
                     textOk || descOk
                 } ?: return null
-                val clickable = BuiltinRules.resolveClickableTarget(matchedNode, nodeIndex) ?: matchedNode
+                val compactClickable = BuiltinRules.resolveCompactClickableTarget(matchedNode, nodeIndex, window)
+                val target = compactClickable ?: matchedNode
                 val label = matchedNode.text?.trim()?.takeIf { it.isNotEmpty() }
                     ?: matchedNode.contentDescription?.trim()?.takeIf { it.isNotEmpty() }
                     ?: kw
@@ -179,12 +221,14 @@ class PopupRuleEngine(
                     source = MatchSource.CUSTOM,
                     packageName = window.packageName,
                     matchedLabel = label,
-                    cooldownMs = rule.cooldownMs.coerceAtLeast(300L),
+                    cooldownMs = rule.cooldownMs.coerceAtLeast(1_500L),
                     action = MatchAction.ClickNode(
-                        nodeId = clickable.nodeId,
-                        fallbackX = clickable.bounds.centerX,
-                        fallbackY = clickable.bounds.centerY,
+                        nodeId = target.nodeId,
+                        fallbackX = target.bounds.centerX,
+                        fallbackY = target.bounds.centerY,
+                        preferGesture = compactClickable == null,
                     ),
+                    targetFingerprint = buildFingerprint(target),
                 )
             }
 
@@ -195,18 +239,21 @@ class PopupRuleEngine(
                 if (window.screenWidth <= 0 || window.screenHeight <= 0) return null
                 val absX = (xr * window.screenWidth).coerceIn(1f, (window.screenWidth - 1).toFloat())
                 val absY = (yr * window.screenHeight).coerceIn(1f, (window.screenHeight - 1).toFloat())
+                val qx = (absX / 36f).toInt()
+                val qy = (absY / 36f).toInt()
                 MatchDecision(
                     ruleId = "custom:${rule.id}",
                     ruleName = rule.name,
                     source = MatchSource.CUSTOM,
                     packageName = window.packageName,
                     matchedLabel = "坐标(${(xr * 100).toInt()}%, ${(yr * 100).toInt()}%)",
-                    cooldownMs = rule.cooldownMs.coerceAtLeast(500L),
+                    cooldownMs = rule.cooldownMs.coerceAtLeast(2_000L),
                     action = MatchAction.TapCoordinate(
                         x = absX,
                         y = absY,
                         delayMs = rule.delayMs.coerceIn(0L, 5_000L),
                     ),
+                    targetFingerprint = "pt@${qx}x${qy}",
                 )
             }
         }
