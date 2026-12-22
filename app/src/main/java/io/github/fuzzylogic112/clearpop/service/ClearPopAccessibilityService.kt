@@ -3,6 +3,7 @@ package io.github.fuzzylogic112.clearpop.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
+import android.content.Intent
 import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +12,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import io.github.fuzzylogic112.clearpop.ClearPopApp
+import io.github.fuzzylogic112.clearpop.MainActivity
 import io.github.fuzzylogic112.clearpop.core.engine.PopupRuleEngine
 import io.github.fuzzylogic112.clearpop.core.model.CustomRule
 import io.github.fuzzylogic112.clearpop.core.model.EngineSettings
@@ -49,6 +51,28 @@ class ClearPopAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         _isServiceConnected.value = true
+        ActivationGuideOverlay.dismiss()
+
+        mainHandler.post {
+            Toast.makeText(
+                applicationContext,
+                "静屏已开启守护 ✓",
+                Toast.LENGTH_SHORT,
+            ).show()
+            if (AccessibilityActivator.consumePendingAutoReturn()) {
+                runCatching {
+                    startActivity(
+                        Intent(this, MainActivity::class.java).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                            )
+                        },
+                    )
+                }
+            }
+        }
 
         val repo = (application as ClearPopApp).repository
         serviceScope.launch {

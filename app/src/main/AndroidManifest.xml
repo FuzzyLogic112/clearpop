@@ -1,13 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
         HARD PRIVACY INVARIANT:
         ClearPop NEVER declares android.permission.INTERNET or ACCESS_NETWORK_STATE.
         100% offline on-device popup filtering.
     -->
-    <!-- Optional: only used when user explicitly enables the floating capture orb -->
+    <!-- Optional: only used when user explicitly enables the floating capture orb or top guide pill -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Optional power-user permission (granted only via ADB/Shizuku): enables zero-jump 1-tap toggle -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".ClearPopApp"
@@ -20,7 +25,13 @@
 
         <activity
             android:name=".MainActivity"
+            android:enabled="true"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:launchMode="singleTask"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:theme="@style/Theme.ClearPop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -30,7 +41,8 @@
 
         <service
             android:name=".service.ClearPopAccessibilityService"
-            android:exported="false"
+            android:enabled="true"
+            android:exported="true"
             android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

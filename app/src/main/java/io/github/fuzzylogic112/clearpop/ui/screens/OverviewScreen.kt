@@ -1,5 +1,6 @@
 package io.github.fuzzylogic112.clearpop.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,7 +16,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.GppGood
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -32,9 +35,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.fuzzylogic112.clearpop.core.guide.RomActivationGuide
 import io.github.fuzzylogic112.clearpop.ui.ClearPopUiState
 import io.github.fuzzylogic112.clearpop.ui.components.FrostCard
 import io.github.fuzzylogic112.clearpop.ui.components.FrostPill
@@ -45,7 +50,10 @@ import io.github.fuzzylogic112.clearpop.ui.theme.LocalClearPopPalette
 fun OverviewScreen(
     state: ClearPopUiState,
     hasOverlayPermission: Boolean,
+    canOneTapActivate: Boolean,
+    romGuide: RomActivationGuide,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenRestrictedSettingsUnlock: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onToggleMaster: () -> Unit,
@@ -160,12 +168,16 @@ fun OverviewScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.TouchApp,
+                                    imageVector = if (canOneTapActivate) Icons.Rounded.Bolt else Icons.Rounded.TouchApp,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("前往开启无障碍", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (canOneTapActivate) "一键立即开启" else "一键前往开启",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
                         } else if (isGuarding) {
                             OutlinedButton(
@@ -199,6 +211,62 @@ fun OverviewScreen(
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text("立即恢复守护", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                if (!state.serviceConnected && !canOneTapActivate) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(p.glassPill)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "快速开启步骤（已识别：${romGuide.romLabel}）",
+                                color = p.inkPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        romGuide.steps.forEachIndexed { idx, step ->
+                            Text(
+                                text = "${idx + 1}. $step",
+                                color = p.inkSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.5.sp,
+                            )
+                        }
+                        if (romGuide.supportsRestrictedSettingsUnlock) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            OutlinedButton(
+                                onClick = onOpenRestrictedSettingsUnlock,
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LockOpen,
+                                    contentDescription = null,
+                                    tint = p.accent,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "开关变灰 / 提示受限？点此一键去解除受限设置",
+                                    color = p.accent,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
                             }
                         }
                     }

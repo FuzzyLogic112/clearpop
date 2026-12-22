@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -45,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +63,9 @@ import io.github.fuzzylogic112.clearpop.ui.theme.paletteFor
 @Composable
 fun SettingsScreen(
     state: ClearPopUiState,
+    canOneTapActivate: Boolean,
+    adbGrantCommand: String,
+    onCopyAdbCommand: () -> Unit,
     onSelectTheme: (ThemePresetId) -> Unit,
     onAddWhitelist: (String) -> Unit,
     onRemoveWhitelist: (String) -> Unit,
@@ -258,6 +264,77 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("导入 JSON", color = p.inkPrimary, fontSize = 13.sp)
                     }
+                }
+            }
+        }
+
+        // Power-user True 1-Tap Activation (WRITE_SECURE_SETTINGS via ADB / Shizuku)
+        item {
+            FrostCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = if (canOneTapActivate) p.ok else p.accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "高级免跳转「真·一键开启」",
+                        color = p.inkPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FrostPill(
+                    text = if (canOneTapActivate) {
+                        "已解锁 · 总览页支持 App 内一键直接开关"
+                    } else {
+                        "未解锁 · 可选极客模式（无需 Root）"
+                    },
+                    tintBg = if (canOneTapActivate) p.okSoft else p.glassPill,
+                    tintText = if (canOneTapActivate) p.ok else p.inkSecondary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "安卓系统禁止普通 App 绕过系统设置静默开启无障碍。若通过电脑 ADB 或 Shizuku 执行下方命令授权一次，之后点击总览页按钮即可免跳转直接开启（全程仍保持 0 网络权限）。",
+                    color = p.inkMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.5.sp,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.glassPill)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = adbGrantCommand,
+                        color = p.inkPrimary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        lineHeight = 15.sp,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onCopyAdbCommand,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        tint = p.accent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("复制一次性授权命令", color = p.accent, fontSize = 12.5.sp)
                 }
             }
         }

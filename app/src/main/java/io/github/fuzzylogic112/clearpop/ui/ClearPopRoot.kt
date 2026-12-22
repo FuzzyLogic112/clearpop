@@ -1,5 +1,8 @@
 package io.github.fuzzylogic112.clearpop.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -40,6 +43,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.fuzzylogic112.clearpop.core.backup.BackupParseResult
+import io.github.fuzzylogic112.clearpop.service.AccessibilityActivator
 import io.github.fuzzylogic112.clearpop.ui.components.IceMistBackdrop
 import io.github.fuzzylogic112.clearpop.ui.screens.LogsScreen
 import io.github.fuzzylogic112.clearpop.ui.screens.OverviewScreen
@@ -68,11 +72,17 @@ fun ClearPopRoot(
 
     var activeTab by remember { mutableStateOf(MainTab.OVERVIEW) }
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var canOneTapActivate by remember { mutableStateOf(AccessibilityActivator.hasWriteSecureSettings(context)) }
+    val romGuide = remember { AccessibilityActivator.currentRomGuide() }
+    val adbGrantCommand = remember(context.packageName) {
+        AccessibilityActivator.adbGrantOneTapCommand(context.packageName)
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasOverlayPermission = Settings.canDrawOverlays(context)
+                canOneTapActivate = AccessibilityActivator.hasWriteSecureSettings(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -159,13 +169,17 @@ fun ClearPopRoot(
                         MainTab.OVERVIEW -> OverviewScreen(
                             state = state,
                             hasOverlayPermission = hasOverlayPermission,
+                            canOneTapActivate = canOneTapActivate,
+                            romGuide = romGuide,
                             onOpenAccessibilitySettings = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
+                                if (canOneTapActivate && AccessibilityActivator.tryEnableDirectly(context)) {
+                                    scope.launch { snackbarHostState.showSnackbar("已通过快捷授权一键开启静屏守护！") }
+                                } else {
+                                    AccessibilityActivator.openAccessibilitySettingsSmart(context)
                                 }
+                            },
+                            onOpenRestrictedSettingsUnlock = {
+                                AccessibilityActivator.openAppDetailsForRestrictedSettings(context)
                             },
                             onOpenOverlaySettings = {
                                 runCatching {
@@ -224,6 +238,13 @@ fun ClearPopRoot(
 
                         MainTab.SETTINGS -> SettingsScreen(
                             state = state,
+                            canOneTapActivate = canOneTapActivate,
+                            adbGrantCommand = adbGrantCommand,
+                            onCopyAdbCommand = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("ClearPop ADB Command", adbGrantCommand))
+                                scope.launch { snackbarHostState.showSnackbar("已复制一次性授权命令，可在电脑 ADB 或 Shizuku 执行") }
+                            },
                             onSelectTheme = vm::setThemePreset,
                             onAddWhitelist = { pkg ->
                                 vm.addWhitelistedPackage(pkg)

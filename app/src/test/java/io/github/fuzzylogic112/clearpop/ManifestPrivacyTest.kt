@@ -64,6 +64,9 @@ class ManifestPrivacyTest {
         }
         assertTrue("MainActivity must be declared in AndroidManifest.xml", mainActivity != null)
         assertEquals("MainActivity must be exported=true", "true", mainActivity!!.androidAttr("exported"))
+        assertEquals("MainActivity must be enabled=true", "true", mainActivity.androidAttr("enabled"))
+        assertTrue("MainActivity should declare explicit label", mainActivity.androidAttr("label").isNotBlank())
+        assertTrue("MainActivity should declare explicit icon", mainActivity.androidAttr("icon").isNotBlank())
 
         val actions = buildList {
             val nodes = mainActivity.getElementsByTagName("action")
@@ -89,17 +92,34 @@ class ManifestPrivacyTest {
     }
 
     @Test
-    fun `AccessibilityService and QuickToggleTileService are properly registered`() {
+    fun `AccessibilityService and QuickToggleTileService are properly registered and exported`() {
         val doc = loadManifestDocument()
         val serviceNodes = doc.getElementsByTagName("service")
-        val services = buildList {
-            for (i in 0 until serviceNodes.length) {
-                val elem = serviceNodes.item(i) as? Element ?: continue
-                val name = elem.androidAttr("name")
-                if (name.isNotBlank()) add(name)
-            }
+        var accessibilityElem: Element? = null
+        var tileElem: Element? = null
+        for (i in 0 until serviceNodes.length) {
+            val elem = serviceNodes.item(i) as? Element ?: continue
+            val name = elem.androidAttr("name")
+            if (name.endsWith("ClearPopAccessibilityService")) accessibilityElem = elem
+            if (name.endsWith("QuickToggleTileService")) tileElem = elem
         }
-        assertTrue(services.any { it.endsWith("ClearPopAccessibilityService") })
-        assertTrue(services.any { it.endsWith("QuickToggleTileService") })
+        assertTrue("ClearPopAccessibilityService must be registered", accessibilityElem != null)
+        assertEquals(
+            "ClearPopAccessibilityService must be exported=true for Android 12+ Settings discovery",
+            "true",
+            accessibilityElem!!.androidAttr("exported"),
+        )
+        assertEquals(
+            "ClearPopAccessibilityService must be enabled=true",
+            "true",
+            accessibilityElem.androidAttr("enabled"),
+        )
+        assertEquals(
+            "ClearPopAccessibilityService must be guarded by BIND_ACCESSIBILITY_SERVICE",
+            "android.permission.BIND_ACCESSIBILITY_SERVICE",
+            accessibilityElem.androidAttr("permission"),
+        )
+        assertTrue("QuickToggleTileService must be registered", tileElem != null)
+        assertEquals("QuickToggleTileService must be exported=true", "true", tileElem!!.androidAttr("exported"))
     }
 }
