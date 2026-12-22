@@ -33,19 +33,19 @@ class CooldownTracker(
     private val sessionTargetAttempts = HashMap<String, TargetAttempt>()
 
     /**
-     * Call whenever the foreground package changes so returning to an app starts a clean session.
+     * Call whenever the foreground package changes so returning to an app starts a clean session
+     * and stale package entries never accumulate in memory.
      */
     @Synchronized
     fun onForegroundPackageChanged(packageName: String) {
         if (packageName.isBlank()) return
-        if (activePackage != null && activePackage != packageName) {
-            val previous = activePackage!!
-            val prefix = "$previous::"
-            sessionTargetAttempts.keys.removeAll { it.startsWith(prefix) }
-            lastRuleTriggerMs.keys.removeAll { it.startsWith(prefix) }
-            windowBurstTimestamps.keys.removeAll { it.startsWith(prefix) }
+        if (activePackage != packageName) {
+            val keepPrefix = "$packageName::"
+            sessionTargetAttempts.keys.removeAll { !it.startsWith(keepPrefix) }
+            lastRuleTriggerMs.keys.removeAll { !it.startsWith(keepPrefix) }
+            windowBurstTimestamps.keys.removeAll { !it.startsWith(keepPrefix) }
+            activePackage = packageName
         }
-        activePackage = packageName
     }
 
     @Synchronized
