@@ -7,6 +7,17 @@ import org.junit.Test
 
 class CooldownTrackerTest {
     @Test
+    fun `retry respects the window cap without consuming another session action`() {
+        val tracker = CooldownTracker(burstWindowMs = 1_000L)
+        tracker.recordTriggered("com.a", "Splash", "r1", 1_000L, targetFingerprint = "skip")
+        fun gate(now: Long) = tracker.evaluateTargetGate(
+            "com.a", "Splash", "r1", "skip", 5_000L, 1, now, maxTriggersPerSession = 1,
+        )
+        assertTrue(gate(1_500L) == CooldownTracker.TargetGate.BLOCKED)
+        assertTrue(gate(2_000L) == CooldownTracker.TargetGate.ALLOW_RETRY_GESTURE)
+    }
+
+    @Test
     fun `blocks same rule within cooldown window and allows after elapsed`() {
         val tracker = CooldownTracker(burstWindowMs = 4_000L)
         assertTrue(tracker.canTrigger("com.a", "Main", "r1", 1000L, 3, 1_000L))

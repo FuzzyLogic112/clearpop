@@ -92,15 +92,18 @@ class CooldownTracker(
             return false
         }
 
-        val winKey = "$packageName::${activityClassName.orEmpty()}"
-        val queue = windowBurstTimestamps[winKey]
-        if (queue != null) {
-            pruneOld(queue, nowMs)
-            if (queue.size >= maxClicksPerWindow.coerceAtLeast(1)) {
-                return false
-            }
-        }
-        return true
+        return hasWindowCapacity(packageName, activityClassName, maxClicksPerWindow, nowMs)
+    }
+
+    private fun hasWindowCapacity(
+        packageName: String,
+        activityClassName: String?,
+        maxClicksPerWindow: Int,
+        nowMs: Long,
+    ): Boolean {
+        val queue = windowBurstTimestamps["$packageName::${activityClassName.orEmpty()}"] ?: return true
+        pruneOld(queue, nowMs)
+        return queue.size < maxClicksPerWindow.coerceAtLeast(1)
     }
 
     @Synchronized
@@ -127,7 +130,8 @@ class CooldownTracker(
                 val canEscalate = existing.attempts == 1 &&
                     !existing.usedGestureAlready &&
                     sinceLast >= targetRetryMinIntervalMs &&
-                    sinceFirst <= targetRetryMaxWindowMs
+                    sinceFirst <= targetRetryMaxWindowMs &&
+                    hasWindowCapacity(packageName, activityClassName, maxClicksPerWindow, nowMs)
                 return if (canEscalate) TargetGate.ALLOW_RETRY_GESTURE else TargetGate.BLOCKED
             }
         }
